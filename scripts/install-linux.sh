@@ -29,14 +29,26 @@ else
   url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
         | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n1 | cut -d'"' -f4)
   [ -n "$url" ] || { echo "Aucune AppImage publiée trouvée sur github.com/$REPO/releases." >&2; exit 1; }
-  curl -fL --progress-bar "$url" -o "$TARGET"
+  dl=$(mktemp)
+  curl -fL --progress-bar "$url" -o "$dl"
+  # Vérifie que le fichier a bien été construit par le workflow de publication de ce dépôt (attestation GitHub)
+  if command -v gh >/dev/null 2>&1; then
+    gh attestation verify "$dl" -R "$REPO" >/dev/null || { rm -f "$dl"; echo "Vérification de l'origine échouée : installation annulée." >&2; exit 1; }
+    echo "Origine vérifiée (attestation GitHub)."
+  elif [ "${OSINT_HUB_SKIP_VERIFY:-}" != "1" ]; then
+    rm -f "$dl"
+    echo "Pour vérifier l'origine du fichier, installez GitHub CLI (gh), ou relancez avec OSINT_HUB_SKIP_VERIFY=1 à vos risques." >&2
+    exit 1
+  fi
+  mv "$dl" "$TARGET"
 fi
 chmod +x "$TARGET"
 
 # icône extraite de l'AppImage elle-même
 tmp=$(mktemp -d)
 ( cd "$tmp" && "$TARGET" --appimage-extract '*.png' >/dev/null 2>&1 || true )
-icon=$(find "$tmp/squashfs-root" -maxdepth 1 -name '*.png' 2>/dev/null | head -n1)
+# les icônes à la racine de l'AppImage sont parfois des liens vers des fichiers non extraits : on prend un vrai fichier
+icon=$(find "$tmp/squashfs-root" -maxdepth 1 -type f -name '*.png' 2>/dev/null | head -n1)
 [ -n "$icon" ] && cp "$icon" "$ICONS/osint-hub.png"
 rm -rf "$tmp"
 

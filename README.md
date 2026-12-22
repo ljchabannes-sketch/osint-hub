@@ -66,7 +66,7 @@ Le `.deb` installe déjà la commande `osint-hub` et l'entrée de menu. Avec l'A
 curl -fsSL https://raw.githubusercontent.com/ljchabannes-sketch/osint-hub/main/scripts/install-linux.sh | sh
 ```
 
-Ensuite, lancez `osint-hub` dans un terminal (Flatpak : `flatpak run org.osinthub.app`). Désinstallation : `sh install-linux.sh --uninstall`.
+Le script vérifie l'origine du fichier téléchargé avec GitHub CLI (`gh attestation verify`). Ensuite, lancez `osint-hub` dans un terminal (Flatpak : `flatpak run org.osinthub.app`). Désinstallation : `sh install-linux.sh --uninstall`.
 
 Les versions ne sont pas encore signées : Windows SmartScreen et macOS Gatekeeper afficheront un avertissement (macOS : clic droit → Ouvrir).
 

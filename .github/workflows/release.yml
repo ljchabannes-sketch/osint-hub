@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write       # attestation de provenance des fichiers publiés
+  attestations: write
 
 jobs:
   app:
@@ -50,6 +52,15 @@ jobs:
           releaseBody: Téléchargez le fichier correspondant à votre système ci-dessous.
           releaseDraft: true
           uploadWorkflowArtifacts: true
+      - name: attestation de provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            app/src-tauri/target/**/release/bundle/**/*.AppImage
+            app/src-tauri/target/**/release/bundle/**/*.deb
+            app/src-tauri/target/**/release/bundle/**/*.msi
+            app/src-tauri/target/**/release/bundle/**/*.exe
+            app/src-tauri/target/**/release/bundle/**/*.dmg
 
   flatpak:
     needs: app
@@ -66,6 +77,8 @@ jobs:
         with:
           bundle: osint-hub.flatpak
           manifest-path: flatpak/org.osinthub.app.yml
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: osint-hub.flatpak }
       - name: joindre le Flatpak à la version
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: gh release upload "${GITHUB_REF_NAME}" osint-hub.flatpak --clobber -R "${GITHUB_REPOSITORY}"
