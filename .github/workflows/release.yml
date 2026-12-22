@@ -53,6 +53,7 @@ jobs:
           releaseDraft: true
           uploadWorkflowArtifacts: true
       - name: attestation de provenance
+        if: startsWith(github.ref, 'refs/tags/v')   # uniquement pour une version publiée
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -78,6 +79,7 @@ jobs:
           bundle: osint-hub.flatpak
           manifest-path: flatpak/org.osinthub.app.yml
       - uses: actions/attest-build-provenance@v2
+        if: startsWith(github.ref, 'refs/tags/v')
         with: { subject-path: osint-hub.flatpak }
       - name: joindre le Flatpak à la version
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

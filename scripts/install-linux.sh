@@ -26,14 +26,17 @@ if [ -n "${1:-}" ]; then
   cp "$1" "$TARGET"
 else
   echo "Recherche de la dernière version publiée…"
-  url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-        | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n1 | cut -d'"' -f4)
+  meta=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")
+  url=$(printf '%s' "$meta" | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n1 | cut -d'"' -f4)
+  tag=$(printf '%s' "$meta" | grep -o '"tag_name": *"v[^"]*"' | head -n1 | cut -d'"' -f4)
   [ -n "$url" ] || { echo "Aucune AppImage publiée trouvée sur github.com/$REPO/releases." >&2; exit 1; }
   dl=$(mktemp)
   curl -fL --progress-bar "$url" -o "$dl"
   # Vérifie que le fichier a bien été construit par le workflow de publication de ce dépôt (attestation GitHub)
   if command -v gh >/dev/null 2>&1; then
-    gh attestation verify "$dl" -R "$REPO" >/dev/null || { rm -f "$dl"; echo "Vérification de l'origine échouée : installation annulée." >&2; exit 1; }
+    # construit par le workflow de publication, à partir de l'étiquette de cette version
+    gh attestation verify "$dl" -R "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" \
+      --source-ref "refs/tags/$tag" >/dev/null || { rm -f "$dl"; echo "Vérification de l'origine échouée : installation annulée." >&2; exit 1; }
     echo "Origine vérifiée (attestation GitHub)."
   elif [ "${OSINT_HUB_SKIP_VERIFY:-}" != "1" ]; then
     rm -f "$dl"
