@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OSINT Hub",
+  "version": "0.1.0",
+  "identifier": "org.osinthub.app",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OSINT Hub",
+        "width": 1200,
+        "height": 800
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.maps.eox.at https://tile.openstreetmap.org; worker-src 'self' blob:; child-src blob:; connect-src ipc: http://ipc.localhost https://tiles.maps.eox.at https://tile.openstreetmap.org"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png"
+    ],
+    "externalBin": [
+      "binaries/osint-hub-sidecar"
+    ],
+    "category": "Utility",
+    "shortDescription": "Enquête en sources ouvertes, locale et sourcée",
+    "longDescription": "Recherche fédérée dans des sources ouvertes, carte d'enquête, exploration automatique avec IA, veille et outils intégrés. Locale, sans compte ni télémétrie.",
+    "licenseFile": "../../LICENSE",
+    "publisher": "OSINT Hub",
+    "homepage": "https://github.com/osint-hub/osint-hub",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

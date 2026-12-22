@@ -1,0 +1,284 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { activeCase, api, cases, Item, memory, SearchResult, Source } from "./api";
+import type { ExploreRequest } from "./Board";
+
+type Partial = { stream_id: string; source: string; items: Item[]; error: string | null };
+
+const TYPES: Record<string, string> = {
+  organization: "Organisations", domain: "Domaines", contract: "Marchés publics", event: "Actualités", sanction: "Sanctions", archive: "Archives web",
+};
+const REL: Record<string, string> = { official: "Officiel", community: "Communautaire", unverified: "Non vérifié" };
+const PERIODS: Record<string, number | null> = { "Toutes dates": null, "7 jours": 7, "30 jours": 30, "1 an": 365, "5 ans": 1825 };
+const COUNTRIES = ["", "FR", "DE", "BE", "ES", "IT", "NL", "GB", "US", "CH", "LU", "PL", "PT", "IE"];
+const EXAMPLES = ["Airbus", "anthropic.com", "maintenance aéronefs", "cybersécurité hôpital"];
+
+type Sort = "relevance" | "date";
+
+export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRequest) => void; onOpenCase: (id: string) => void }) {
+  const [recent, setRecent] = useState<{ id: number; ts: string; kind: string; question: string; case_id: string | null; n_results: number }[]>([]);
+  const reloadRecent = () => memory.recent(12).then(setRecent).catch(() => {});
+  useEffect(() => { reloadRecent(); }, []);
+  const [depth, setDepth] = useState(2);
+  const [maxNodes, setMaxNodes] = useState(60);
+  const input = useRef<HTMLInputElement>(null);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [q, setQ] = useState("");
+  const [selSources, setSelSources] = useState<string[]>([]);
+  const [types, setTypes] = useState<string[]>([]);
+  const [country, setCountry] = useState("");
+  const [period, setPeriod] = useState("Toutes dates");
+  const [live, setLive] = useState(true);
+  const [showFilters, setShowFilters] = useState(true);
+  // filtres appliqués après coup, sans relancer la recherche
+  const [relFilter, setRelFilter] = useState<string[]>([]);
+  const [typeTab, setTypeTab] = useState<string>("all");
+  const [sort, setSort] = useState<Sort>("relevance");
+
+  const [res, setRes] = useState<SearchResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [err, setErr] = useState("");
+
+  useEffect(() => { api.sources().then((s) => { setSources(s); setSelSources(s.map((x) => x.name)); }).catch(() => {}); }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); input.current?.focus(); input.current?.select(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (!busy) return;
+    const t0 = Date.now();
+    const id = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 250);
+    return () => clearInterval(id);
+  }, [busy]);
+
+  async function run(query = q) {
+    if (!query.trim() || busy) return;
+    setQ(query); setBusy(true); setErr(""); setElapsed(0); setTypeTab("all");
+    // affichage progressif : chaque source s'ajoute dès qu'elle répond, puis le classement final remplace tout
+    const stream_id = crypto.randomUUID();
+    const partial: SearchResult = { query, items: [], errors: {}, refused: null };
+    setRes({ ...partial });
+    let unlisten = () => {};
+    try {
+      unlisten = await listen<Partial>("search:partial", ({ payload: p }) => {
+      if (p.stream_id !== stream_id) return;
+      if (p.error) partial.errors[p.source] = p.error;
+      partial.items = [...partial.items, ...p.items];
+      setRes({ ...partial, items: partial.items, errors: { ...partial.errors } });
+      });
+    } catch (x) {
+      console.warn("affichage progressif indisponible", x); // la recherche continue, résultat final seulement
+    }
+    const days = PERIODS[period];
+    const date_from = days ? new Date(Date.now() - days * 864e5).toISOString().slice(0, 10) : undefined;
+    try {
+      setRes(await api.search(query, {
+        sources: selSources.length && selSources.length < sources.length ? selSources : undefined,
+        entity_types: types.length ? types : undefined,
+        country: country || undefined, date_from,
+      }, live, stream_id));
+    } catch (x) { setErr(String(x)); } finally { unlisten(); setBusy(false); reloadRecent(); }
+  }
+
+  const toggle = (list: string[], set: (v: string[]) => void, v: string) =>
+    set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+  const shown = useMemo(() => {
+    let items = res?.items ?? [];
+    if (typeTab !== "all") items = items.filter((i) => i.entity_type === typeTab);
+    if (relFilter.length) items = items.filter((i) => relFilter.includes(i.reliability));
+    if (sort === "date") items = [...items].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+    return items;
+  }, [res, typeTab, relFilter, sort]);
+
+  const countByType = useMemo(() => {
+    const m: Record<string, number> = {};
+    res?.items.forEach((i) => (m[i.entity_type] = (m[i.entity_type] ?? 0) + 1));
+    return m;
+  }, [res]);
+  const countBySource = useMemo(() => {
+    const m: Record<string, number> = {};
+    res?.items.forEach((i) => (m[i.source] = (m[i.source] ?? 0) + 1));
+    return m;
+  }, [res]);
+  const activeFilters = (selSources.length < sources.length ? 1 : 0) + (types.length ? 1 : 0) + (country ? 1 : 0) + (PERIODS[period] ? 1 : 0);
+
+  return (
+    <div className="search">
+      <form className="searchbar" onSubmit={(e) => { e.preventDefault(); run(); }}>
+        <span className="icon">⌕</span>
+        <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} autoFocus
+          placeholder="Organisation, domaine, marché, sujet…" />
+        <kbd>Ctrl K</kbd>
+        <button type="button" className={`ghost ${showFilters ? "on" : ""}`} onClick={() => setShowFilters(!showFilters)}>
+          Critères{activeFilters ? ` · ${activeFilters}` : ""}
+        </button>
+        <button className="primary" disabled={busy || !q.trim()}>{busy ? `Recherche… ${elapsed}s` : "Chercher"}</button>
+        <button type="button" className="explore" disabled={busy || !q.trim()} title="Recherche puis pivots automatiques, tout est placé sur une nouvelle carte"
+          onClick={() => onExplore({ question: q.trim(), depth, maxNodes })}>Explorer en carte</button>
+      </form>
+
+      {showFilters && (
+        <div className="criteria">
+          <fieldset>
+            <legend>Sources</legend>
+            <div className="chips">
+              {sources.map((s) => (
+                <button type="button" key={s.name} className={`chip ${selSources.includes(s.name) ? "on" : ""}`}
+                  title={`${s.license} · ${s.quota}`} onClick={() => toggle(selSources, setSelSources, s.name)}>
+                  <i className={`dot ${s.reliability}`} />{s.label}{s.requires_key ? " 🔑" : ""}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Type d'entité</legend>
+            <div className="chips">
+              {Object.entries(TYPES).map(([k, label]) => (
+                <button type="button" key={k} className={`chip ${types.includes(k) ? "on" : ""}`} onClick={() => toggle(types, setTypes, k)}>{label}</button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="row">
+            <label>Pays
+              <select value={country} onChange={(e) => setCountry(e.target.value)}>
+                {COUNTRIES.map((c) => <option key={c} value={c}>{c || "Tous"}</option>)}
+              </select>
+            </label>
+            <label>Période
+              <select value={period} onChange={(e) => setPeriod(e.target.value)}>
+                {Object.keys(PERIODS).map((p) => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+            <label className="switch" title="Décoché : uniquement l'index local, sans réseau">
+              <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Interroger les sources en direct
+            </label>
+            <label title="Nombre de rebonds automatiques à partir des premiers résultats">Profondeur
+              <select value={depth} onChange={(e) => setDepth(Number(e.target.value))}>{[1, 2, 3].map((d) => <option key={d}>{d}</option>)}</select>
+            </label>
+            <label>Entités max
+              <select value={maxNodes} onChange={(e) => setMaxNodes(Number(e.target.value))}>{[30, 60, 100, 150].map((d) => <option key={d}>{d}</option>)}</select>
+            </label>
+            {activeFilters > 0 && (
+              <button type="button" className="link" onClick={() => { setSelSources(sources.map((s) => s.name)); setTypes([]); setCountry(""); setPeriod("Toutes dates"); }}>
+                Réinitialiser
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {err && <p className="error">{err}</p>}
+
+      {!res && !busy && (
+        <div className="empty">
+          <p>Cherchez une organisation, un domaine, un marché ou un sujet.</p>
+          <div className="chips">{EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => run(e)}>{e}</button>)}</div>
+          {recent.length > 0 && (
+            <div className="recent">
+              <h4>Vos questions précédentes</h4>
+              {recent.map((m) => (
+                <div key={m.id} className="recent-row">
+                  <button className="link" onClick={() => run(m.question)}>{m.question}</button>
+                  <span className="muted">{m.kind === "explore" ? "exploration" : "recherche"} · {m.ts.slice(0, 10)} · {m.n_results} résultats</span>
+                  {m.case_id && <button className="link" onClick={() => onOpenCase(m.case_id!)}>carte</button>}
+                  <button className="link muted" title="Oublier cette question" onClick={() => memory.forget(m.id).then(reloadRecent)}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {res && !res.refused && (res.previous?.length ?? 0) > 0 && (
+        <div className="memory">
+          <b>Déjà posée.</b>{" "}
+          {res.previous!.slice(0, 3).map((m) => (
+            <span key={m.id} className="mem-hit">
+              {m.exact ? "Même question" : `Question proche (« ${m.question} »)`} {m.kind === "explore" ? "explorée" : "cherchée"} le {m.ts.slice(0, 10)}
+              {" "}({m.age_days === 0 ? "aujourd'hui" : `il y a ${m.age_days} j`}, {m.n_results} résultats)
+              {m.case_id && <button className="link" onClick={() => onOpenCase(m.case_id!)}>Ouvrir l'ancienne carte</button>}
+            </span>
+          ))}
+          <span className="muted"> Les résultats marqués <i className="badge-new">nouveau</i> n'étaient pas encore dans votre index.</span>
+          <button className="link" onClick={() => onExplore({ question: res.query, depth, maxNodes })}>Ré-explorer et comparer</button>
+        </div>
+      )}
+
+      {res?.refused && (
+        <div className="refused"><b>Hors périmètre.</b> {res.refused.reason}<br /><i>Alternative : {res.refused.alternative}</i></div>
+      )}
+
+      {res && !res.refused && (
+        <>
+          <div className="status">
+            {Object.keys(countBySource).concat(Object.keys(res.errors)).filter((v, i, a) => a.indexOf(v) === i).map((s) => (
+              <span key={s} className={`pill ${res.errors[s] ? "ko" : "ok"}`} title={res.errors[s] ?? ""}>
+                <span className={`dot ${res.errors[s] ? "ko" : "ok"}`} /> {sources.find((x) => x.name === s)?.label ?? s}{res.errors[s] ? "" : ` · ${countBySource[s]}`}
+              </span>
+            ))}
+          </div>
+
+          <div className="toolbar">
+            <div className="tabs">
+              <button className={typeTab === "all" ? "on" : ""} onClick={() => setTypeTab("all")}>Tout · {res.items.length}</button>
+              {Object.entries(countByType).map(([t, n]) => (
+                <button key={t} className={typeTab === t ? "on" : ""} onClick={() => setTypeTab(t)}>{TYPES[t] ?? t} · {n}</button>
+              ))}
+            </div>
+            <div className="right">
+              {Object.entries(REL).map(([k, l]) => (
+                <label key={k} className="mini"><input type="checkbox" checked={relFilter.includes(k)} onChange={() => toggle(relFilter, setRelFilter, k)} /> {l}</label>
+              ))}
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                <option value="relevance">Pertinence</option>
+                <option value="date">Plus récent</option>
+              </select>
+            </div>
+          </div>
+
+          {busy && <p className="muted">Résultats provisoires — classement final quand toutes les sources auront répondu…</p>}
+          {!busy && shown.length === 0 && <p className="muted">Aucun résultat dans les sources interrogées pour ces critères.</p>}
+          {shown.map((i) => <Result key={i.uid} showNew={(res.previous?.length ?? 0) > 0} item={i} label={sources.find((s) => s.name === i.source)?.label ?? i.source} />)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Result({ item: i, label, showNew }: { item: Item; label: string; showNew: boolean }) {
+  return (
+    <article>
+      <header>
+        <a href={i.url} target="_blank" rel="noreferrer">{i.title}</a>
+        <span className={`rel ${i.reliability}`}>{REL[i.reliability]}</span>
+        {showNew && !i.seen_before && <i className="badge-new">nouveau</i>}
+        {showNew && i.seen_before && i.first_seen && <span className="muted small">vu depuis le {i.first_seen.slice(0, 10)}</span>}
+      </header>
+      {i.snippet && <p>{i.snippet}</p>}
+      <footer>
+        <span className="tag">{TYPES[i.entity_type] ?? i.entity_type}</span>
+        <span>{label}</span>
+        {i.date && <span>{i.date.slice(0, 10)}</span>}
+        {i.country && <span>{i.country}</span>}
+        <span className="muted">collecté le {i.collected_at.slice(0, 10)}</span>
+        <AddToBoard item={i} />
+        <button className="link" onClick={() => navigator.clipboard.writeText(`${i.title} — ${label}, ${i.url} (consulté le ${i.collected_at.slice(0, 10)})`)}>Copier la citation</button>
+      </footer>
+    </article>
+  );
+}
+
+function AddToBoard({ item }: { item: Item }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button className="link" disabled={done} onClick={async () => {
+      await cases.addItem(await activeCase.ensure(), item);
+      setDone(true);
+    }}>{done ? "Ajouté à la carte" : "Ajouter à la carte"}</button>
+  );
+}

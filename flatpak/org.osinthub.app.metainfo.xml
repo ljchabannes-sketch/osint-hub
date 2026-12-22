@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.osinthub.app</id>
+  <name>OSINT Hub</name>
+  <summary>Enquête en sources ouvertes, locale et sourcée</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <developer id="org.osinthub"><name>OSINT Hub</name></developer>
+  <description>
+    <p>Recherche fédérée dans des sources ouvertes (registres d'entreprises, marchés publics, certificats, archives, actualité), carte d'enquête, exploration automatique avec synthèse sourcée, veille et outils intégrés.</p>
+    <p>Locale d'abord : pas de compte, pas de télémétrie. L'application ne sert pas à constituer des dossiers sur des particuliers.</p>
+  </description>
+  <launchable type="desktop-id">org.osinthub.app.desktop</launchable>
+  <url type="homepage">https://github.com/osint-hub/osint-hub</url>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="0.1.0" date="2026-12-22"/></releases>
+</component>

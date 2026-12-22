@@ -1,0 +1,38 @@
+# Catalogue d'outils OSINT externes : ouverts dans le navigateur, jamais copiés dans le dépôt.
+# Refusés (CLAUDE.md, périmètre) : WhatsMyName (énumération de pseudos), PimEyes et Search4Faces
+# (reconnaissance faciale de personnes), Who posted what (profilage de comptes Facebook),
+# Redective (habitudes d'un utilisateur), Untappd Scraper (habitudes de particuliers), OCCRP Aleph (contient des fuites).
+- {name: Overpass Turbo, category: Géographie, url: "https://overpass-turbo.eu/", description: "Requêtes sur la base OpenStreetMap pour cartographier bâtiments, routes, infrastructures."}
+- {name: Open Infrastructure Map, category: Géographie, url: "https://openinframap.org/", description: "Réseaux électriques, télécoms, pétrole, gaz et eau sur une carte publique."}
+- {name: ShadowMap, category: Géographie, url: "https://app.shadowmap.org/", description: "Simule les ombres des bâtiments à toute heure : aide à dater ou situer une photo urbaine (niveau ville)."}
+- {name: SunCalc, category: Géographie, url: "https://www.suncalc.org/", description: "Position du soleil et longueur des ombres pour un lieu et une date."}
+- {name: Google Earth Pro, category: Géographie, url: "https://earth.google.com/intl/earth/versions/#earth-pro", description: "Imagerie satellite historique (logiciel gratuit)."}
+- {name: Google Street View, category: Géographie, url: "https://www.google.com/maps", description: "Vues de rue, y compris les prises de vue anciennes."}
+- {name: MapChecking, category: Géographie, url: "https://www.mapchecking.com/", description: "Estime le nombre maximal de personnes dans une zone (foules, manifestations)."}
+- {name: Liveuamap, category: Événements, url: "https://liveuamap.com/", description: "Carte des événements et conflits mis à jour en continu."}
+- {name: Flightradar24, category: Transport, url: "https://www.flightradar24.com/", description: "Suivi des vols en temps réel : modèle d'appareil, origine, destination."}
+- {name: YouTube GeoFind, category: Médias, url: "https://mattw.io/youtube-geofind/location", description: "Vidéos YouTube géolocalisées autour d'un lieu (événements, sites)."}
+- {name: Google Lens, category: Médias, url: "https://lens.google/", description: "Recherche inversée d'image : origine et autres versions d'un visuel. Pas d'images de particuliers."}
+- {name: Search by Image, category: Médias, url: "https://chromewebstore.google.com/detail/search-by-image/cnojnbdhbhnkbcieeekonklommdnndci", description: "Extension Chrome : recherche inversée sur plusieurs moteurs."}
+- {name: InVID-WeVerify, category: Médias, url: "https://www.invid-project.eu/tools-and-services/invid-verification-plugin/", description: "Vérification de vidéos : images clés, métadonnées, recherche inversée."}
+- {name: Jimpl, category: Médias, url: "https://jimpl.com/", description: "Lecture des métadonnées EXIF d'une image en ligne."}
+- {name: ExifTool, category: Médias, url: "https://exiftool.org/", description: "Outil en ligne de commande pour les métadonnées des fichiers."}
+- {name: Carnet AI, category: Médias, url: "https://carnet.ai/", description: "Identifie le modèle d'un véhicule à partir d'une image."}
+- {name: Wayback Machine, category: Archives, url: "https://web.archive.org/", description: "Anciennes versions des sites (aussi intégrée comme source)."}
+- {name: archive.today, category: Archives, url: "https://archive.ph/", description: "Capture et consultation d'archives de pages."}
+- {name: SingleFile, category: Archives, url: "https://github.com/gildas-lormeau/SingleFile", description: "Extension pour sauvegarder une page complète en un fichier (preuve)."}
+- {name: Google Dorks, category: Recherche, url: "https://www.recordedfuture.com/threat-intelligence-101/threat-analysis-techniques/google-dorks", description: "Opérateurs de recherche avancée (filetype:, site:) pour trouver des documents publics."}
+- {name: GetDayTrends, category: Réseaux, url: "https://getdaytrends.com/", description: "Tendances X/Twitter par pays et par date."}
+- {name: TGStat, category: Réseaux, url: "https://tgstat.com/", description: "Annuaire et statistiques des chaînes Telegram publiques par thème et pays."}
+- {name: Open Measures, category: Réseaux, url: "https://public.openmeasures.io/", description: "Tendances d'un sujet sur Telegram, Gab, VK, TikTok…"}
+- {name: crt.sh, category: Infrastructure, url: "https://crt.sh/", description: "Journaux de transparence des certificats (aussi intégré comme source)."}
+- {name: ICANN Lookup, category: Infrastructure, url: "https://lookup.icann.org/", description: "Données d'enregistrement officielles d'un nom de domaine."}
+- {name: urlscan.io, category: Infrastructure, url: "https://urlscan.io/", description: "Analyse d'une URL : requêtes, technologies, captures."}
+- {name: VirusTotal, category: Infrastructure, url: "https://www.virustotal.com/", description: "Réputation d'un domaine, d'une IP ou d'un fichier."}
+- {name: Shodan, category: Infrastructure, url: "https://www.shodan.io/", description: "Serveurs et équipements exposés sur Internet (lecture seule)."}
+- {name: OpenCorporates, category: Entreprises, url: "https://opencorporates.com/", description: "Registres de sociétés du monde (aussi intégré comme source, avec clé)."}
+- {name: Companies House, category: Entreprises, url: "https://find-and-update.company-information.service.gov.uk/", description: "Registre britannique (aussi intégré comme source, avec clé)."}
+- {name: SEC EDGAR, category: Entreprises, url: "https://www.sec.gov/edgar/search/", description: "Dépôts des sociétés cotées aux États-Unis."}
+- {name: KVK, category: Entreprises, url: "https://www.kvk.nl/zoeken/", description: "Registre néerlandais des entreprises."}
+- {name: OSINT Framework, category: Répertoires, url: "https://osintframework.com/", description: "Arborescence de référence des outils OSINT."}
+- {name: OSINT-FR, category: Répertoires, url: "https://osintfr.com/", description: "Ressources de la communauté OSINT francophone."}

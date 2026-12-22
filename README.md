@@ -1,0 +1,99 @@
+# OSINT Hub
+
+Application de bureau libre (AGPL-3.0) pour l'enquête en sources ouvertes sur des **organisations, domaines, infrastructures, marchés publics, événements et sujets**.
+
+Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index, les cartes, la mémoire et le journal restent sur votre machine ; les clés API sont dans le trousseau du système.
+
+> L'application ne sert pas à constituer des dossiers sur des particuliers. Les recherches visant la vie privée d'une personne, des e-mails, des téléphones, des pseudos ou des fuites de données sont refusées, avec une explication et une alternative. Voir [le périmètre](CLAUDE.md#périmètre-non-négociable).
+
+## Fonctions
+
+**Recherche fédérée.** Une requête interroge toutes les sources en parallèle ; les résultats s'affichent au fil de l'eau, puis sont dédupliqués et classés (BM25 + vecteurs multilingues, fusion RRF). Filtres par source, type, pays, période et fiabilité.
+
+**Carte d'enquête.** Les entités sont des nœuds, les relations des liens sourcés. Clic droit sur un nœud pour pivoter (maison mère, filiales, marchés, certificats, archives…). Export Markdown avec citations numérotées.
+
+**Exploration automatique.** À partir d'une question, l'application cherche, trie les pistes avec l'IA, pivote sur plusieurs niveaux et construit la carte seule, puis rédige une synthèse qui distingue faits sourcés, déductions et incertitudes.
+
+**Liens entre sources.** Rapprochement des entités d'une source à l'autre (même entité, attributaire d'un marché, domaine cité) et lecture des pages web publiques des entités, robots.txt respecté. L'IA vérifie chaque lien ; tous restent « à vérifier » jusqu'à validation.
+
+**Mémoire.** Une question déjà posée est reconnue, même formulée autrement. L'ancienne carte est proposée, les résultats nouveaux sont signalés, et une nouvelle exploration est comparée à la précédente (entités apparues ou disparues).
+
+**Veille.** Une question peut être ré-explorée automatiquement (6 h à 1 mois) ; une alerte signale ce qui a changé. Tourne tant que l'application est ouverte.
+
+**Assistant.** Barre latérale de discussion qui voit la carte ouverte, lance seule des recherches en lecture et propose les actions qui modifient la carte (ajouter, explorer, surveiller) : vous les validez d'un clic.
+
+**Outils intégrés.** Séismes (USGS), feux (NASA FIRMS), trafic aérien ADS-B (zone, militaires, squawks d'urgence), navires AIS, satellites (CelesTrak), exposition d'une IP ou d'un domaine (DNS, Shodan InternetDB, sans scan), enregistrement de domaine (RDAP), infrastructures OpenStreetMap, lieux Wikipédia, position du soleil et ombres, métadonnées d'image (GPS arrondi au niveau ville), estimation de foule, requêtes de recherche avancée. Plus un catalogue d'outils externes ouverts dans le navigateur.
+
+## Sources
+
+| Source | Données | Clé |
+|---|---|---|
+| GLEIF | Identifiants LEI, maisons mères et filiales | non |
+| SIRENE (Annuaire des entreprises) | Sociétés françaises, dirigeants (nom et fonction) | non |
+| TED | Marchés publics européens | non |
+| BOAMP | Marchés publics français, acheteurs et attributaires | non |
+| crt.sh | Certificats et sous-domaines | non |
+| Wayback Machine | Archives des sites | non |
+| GDELT | Actualité mondiale | non |
+| OpenSanctions | Listes de sanctions | gratuite, non commerciale |
+| SEC EDGAR | Sociétés cotées aux États-Unis | e-mail de contact |
+| Companies House | Registre britannique | gratuite |
+| OpenCorporates | Registres du monde | oui |
+
+## IA
+
+Au choix, dans **IA et clés** : Claude (clé Anthropic), OpenRouter (une clé, de nombreux modèles), Ollama (local, hors ligne) ou aucune IA (tri par règles, pas de synthèse). Les appels partent directement de votre machine vers le fournisseur choisi.
+
+## Installation
+
+Téléchargez le fichier de votre système dans les [versions publiées](../../releases) :
+
+| Système | Fichier | Installation |
+|---|---|---|
+| Linux (toutes distributions) | `.AppImage` | `chmod +x OSINT*.AppImage` puis double-clic |
+| Linux (Flatpak) | `osint-hub.flatpak` | `flatpak install --user osint-hub.flatpak` |
+| Debian, Ubuntu | `.deb` | `sudo apt install ./OSINT*.deb` |
+| Windows | `.msi` ou `-setup.exe` | double-clic |
+| macOS | `.dmg` (Apple Silicon ou Intel) | glisser dans Applications |
+
+Les versions ne sont pas encore signées : Windows SmartScreen et macOS Gatekeeper afficheront un avertissement (macOS : clic droit → Ouvrir).
+
+### Construire soi-même
+
+```bash
+cd sidecar && uv run python build_sidecar.py   # moteur autonome (PyInstaller)
+cd ../app && npm run tauri build                # paquets du système courant
+```
+
+Une étiquette `v*` poussée sur GitHub construit tout automatiquement (`.github/workflows/release.yml`).
+
+### Développement
+
+Prérequis : [uv](https://docs.astral.sh/uv/), Node 20+, Rust, et les [dépendances système de Tauri](https://tauri.app/start/prerequisites/).
+
+```bash
+cd sidecar && uv sync && uv run pytest         # tests (réseau simulé)
+uv run pytest -m live                          # tests contre les vraies API
+uv run osint-hub search "Dassault Aviation"    # recherche en ligne de commande
+cd ../app && npm install && npm run tauri dev  # application de bureau
+```
+
+## Architecture
+
+- `app/` : application Tauri 2 (cœur Rust, interface React + TypeScript).
+- `sidecar/` : moteur Python lancé par Tauri, dialogue en JSON-RPC sur stdio. Stockage SQLite (FTS5, vecteurs), connecteurs, recherche, garde-fou de périmètre, IA, cartes, mémoire, veille, outils.
+- `catalog/tools.yaml` : catalogue d'outils externes.
+
+Ajouter une source : voir [CLAUDE.md](CLAUDE.md#ajouter-un-connecteur).
+
+## Données et confidentialité
+
+Chaque recherche est journalisée localement (quoi, quand, quelles sources). Durée de conservation réglable, export et suppression complète depuis **Journal**. Les requêtes vers les sources sont en lecture seule.
+
+## Soutenir
+
+Le projet est gratuit. Les dons, facultatifs, passent par des liens externes ([.github/FUNDING.yml](.github/FUNDING.yml)) et ne débloquent aucune fonction.
+
+## Licence
+
+AGPL-3.0-or-later.

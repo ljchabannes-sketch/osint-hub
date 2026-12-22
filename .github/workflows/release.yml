@@ -1,0 +1,70 @@
+# Publication : pousser une étiquette v0.1.0 construit l'application pour Linux (AppImage, .deb, Flatpak),
+# Windows (.msi, .exe) et macOS (.dmg Apple Silicon et Intel), puis crée un brouillon de version GitHub.
+#   git tag v0.1.0 && git push origin v0.1.0
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04     # glibc ancienne : l'AppImage tourne sur la plupart des distributions
+          - os: windows-latest
+          - os: macos-latest     # Apple Silicon
+          - os: macos-13         # Intel (le moteur Python se construit en natif, pas de compilation croisée)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v5
+      - name: dépendances système (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: moteur autonome (PyInstaller)
+        working-directory: sidecar
+        run: uv sync && uv run python build_sidecar.py
+      - name: dépendances de l'interface
+        working-directory: app
+        run: npm ci
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: app
+          tagName: v__VERSION__
+          releaseName: OSINT Hub v__VERSION__
+          releaseBody: Téléchargez le fichier correspondant à votre système ci-dessous.
+          releaseDraft: true
+          uploadWorkflowArtifacts: true
+
+  flatpak:
+    needs: app
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "*deb*", path: debs, merge-multiple: true }
+      - run: cp debs/*.deb flatpak/osint-hub.deb
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: osint-hub.flatpak
+          manifest-path: flatpak/org.osinthub.app.yml
+      - name: joindre le Flatpak à la version
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: gh release upload "${GITHUB_REF_NAME}" osint-hub.flatpak --clobber -R "${GITHUB_REPOSITORY}"

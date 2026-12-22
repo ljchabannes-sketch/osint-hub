@@ -1,0 +1,95 @@
+"""Pivots : à partir d'un nœud de la carte, lancer une recherche liée et renvoyer de nouveaux nœuds reliés.
+
+Chaque pivot passe par le garde-fou de périmètre et est inscrit au journal d'audit.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Awaitable, Callable
+
+from .cases import node_from_item
+from .connectors.base import Connector
+from .models import Item
+from .policy import check_query
+from .store import Store
+
+
+@dataclass
+class Pivot:
+    id: str
+    label: str
+    connector: str
+    edge_label: str
+    applies: Callable[[dict], bool]
+    run: Callable[[Connector, dict], Awaitable[list[Item]]]
+    outward: bool = True  # True : nœud → nouveau ; False : nouveau → nœud
+    origin: str = "source"  # "source" : lien établi par la source ; "suggested" : correspondance à valider
+
+
+def _is(*types: str) -> Callable[[dict], bool]:
+    return lambda n: n.get("type") in types
+
+
+PIVOTS: list[Pivot] = [
+    Pivot("gleif_parents", "Maison mère (GLEIF)", "gleif", "filiale de",
+          lambda n: n.get("source") == "gleif", lambda c, n: c.parents(n["source_id"]), outward=True),
+    Pivot("gleif_children", "Filiales directes (GLEIF)", "gleif", "filiale de",
+          lambda n: n.get("source") == "gleif", lambda c, n: c.children(n["source_id"]), outward=False),
+    Pivot("gleif_match", "Identifier l'entité (LEI)", "gleif", "correspond peut-être à",
+          lambda n: n.get("type") in ("organization", "sanction") and n.get("source") != "gleif",
+          lambda c, n: c.search_live(n["label"], limit=5), origin="suggested"),
+    Pivot("crt_subdomains", "Certificats et sous-domaines (crt.sh)", "crtsh", "sous-domaine de",
+          _is("domain"), lambda c, n: c.search_live(n["label"].split(":")[-1], limit=40), outward=False),
+    Pivot("ted_contracts", "Marchés publics (TED)", "ted", "mentionné dans",
+          _is("organization"), lambda c, n: c.search_live(n["label"], limit=15)),
+    Pivot("sanctions", "Listes de sanctions (OpenSanctions)", "opensanctions", "correspond peut-être à",
+          _is("organization"), lambda c, n: c.search_live(n["label"], limit=10), origin="suggested"),
+    Pivot("sirene_match", "Identifier au registre français (SIRENE)", "sirene", "correspond peut-être à",
+          lambda n: n.get("type") == "organization" and n.get("source") != "sirene"
+          and (n.get("country") in (None, "FR")), lambda c, n: c.search_live(n["label"], limit=5), origin="suggested"),
+    Pivot("boamp_contracts", "Marchés publics français (BOAMP)", "boamp", "acheteur ou attributaire de",
+          _is("organization"), lambda c, n: c.by_party(n["label"].split(" (")[0], limit=15)),
+    Pivot("wayback", "Historique du site (Wayback Machine)", "wayback", "archive de",
+          _is("domain"), lambda c, n: c.search_live(n["label"], limit=12), outward=False),
+    Pivot("gdelt_news", "Actualités (GDELT)", "gdelt", "cité dans",
+          _is("organization", "domain", "topic", "contract"), lambda c, n: c.search_live(f'"{n["label"]}"', limit=15)),
+]
+
+
+def available(node: dict) -> list[dict]:
+    return [{"id": p.id, "label": p.label} for p in PIVOTS if p.applies(node)]
+
+
+async def run_pivot(store: Store, connectors: dict[str, Connector], node: dict, pivot_id: str,
+                    embedder=None) -> dict:
+    p = next((p for p in PIVOTS if p.id == pivot_id), None)
+    if not p or not p.applies(node):
+        raise ValueError(f"pivot {pivot_id} non applicable à ce nœud")
+    verdict = check_query(node["label"])
+    if not verdict.allowed:
+        store.audit("pivot", f"{pivot_id}: {node['label']}", [], 0, "refused")
+        return {"nodes": [], "edges": [], "refused": {"reason": verdict.reason, "alternative": verdict.alternative}}
+    try:
+        items = await p.run(connectors[p.connector], node)
+    except Exception as e:
+        store.audit("pivot", f"{pivot_id}: {node['label']}", [p.connector], 0, "error")
+        raise RuntimeError(f"{p.label} : {e}") from e
+    items = [i for i in items if i.uid != node["id"]]
+    if items and embedder:
+        store.upsert(items, embedder.embed([f"{i.title} {i.snippet}" for i in items]))
+    store.audit("pivot", f"{pivot_id}: {node['label']}", [p.connector], len(items), "ok")
+
+    # disposition en éventail autour du nœud de départ ; le front peut ensuite déplacer
+    import math
+    x0, y0, n = node.get("x", 0), node.get("y", 0), max(len(items), 1)
+    radius = 220 + 8 * n
+    nodes, edges = [], []
+    for k, it in enumerate(items):
+        ang = 2 * math.pi * k / n
+        nodes.append(node_from_item(it, x0 + radius * math.cos(ang), y0 + radius * math.sin(ang)))
+        a, b = (node["id"], it.uid) if p.outward else (it.uid, node["id"])
+        if p.id == "gleif_parents":  # le nœud est la filiale de son parent
+            a, b = node["id"], it.uid
+        edges.append({"id": f"{a}->{b}:{p.id}", "source": a, "target": b, "label": p.edge_label,
+                      "origin": p.origin, "evidence_url": it.url, "note": ""})
+    return {"nodes": nodes, "edges": edges, "refused": None}

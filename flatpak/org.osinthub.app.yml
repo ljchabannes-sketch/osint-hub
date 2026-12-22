@@ -1,0 +1,36 @@
+# Flatpak d'OSINT Hub : reconditionne le .deb produit par Tauri (méthode recommandée par Tauri).
+# Test local :
+#   cp "app/src-tauri/target/release/bundle/deb/OSINT Hub_"*_amd64.deb flatpak/osint-hub.deb
+#   flatpak-builder --user --install --force-clean build-flatpak flatpak/org.osinthub.app.yml
+#   flatpak run org.osinthub.app
+# Pour Flathub, remplacer la source `path` par l'URL du .deb publié et sa somme sha256.
+id: org.osinthub.app
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: osint-hub
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --share=network                       # sources ouvertes et fournisseurs d'IA
+  - --talk-name=org.freedesktop.secrets   # clés API dans le trousseau du système
+  - --filesystem=xdg-download:ro          # images à analyser (métadonnées), lecture seule
+modules:
+  - name: osint-hub
+    buildsystem: simple
+    sources:
+      - type: file
+        path: osint-hub.deb
+      - type: file
+        path: org.osinthub.app.metainfo.xml
+    build-commands:
+      - ar -x osint-hub.deb
+      - tar -xf data.tar.gz
+      - install -Dm755 usr/bin/osint-hub /app/bin/osint-hub
+      - install -Dm755 usr/bin/osint-hub-sidecar /app/bin/osint-hub-sidecar
+      - install -Dm644 "usr/share/applications/OSINT Hub.desktop" /app/share/applications/org.osinthub.app.desktop
+      - desktop-file-edit --set-icon=org.osinthub.app --set-key=Exec --set-value=osint-hub /app/share/applications/org.osinthub.app.desktop
+      - for s in 32x32 128x128 256x256@2; do f=usr/share/icons/hicolor/$s/apps/osint-hub.png; [ -f "$f" ] && install -Dm644 "$f" /app/share/icons/hicolor/${s%@2}/apps/org.osinthub.app.png; done; true
+      - install -Dm644 org.osinthub.app.metainfo.xml /app/share/metainfo/org.osinthub.app.metainfo.xml

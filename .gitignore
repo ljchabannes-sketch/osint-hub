@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.venv/
+__pycache__/
+*.db
+.env
+app/src-tauri/binaries/
+flatpak/osint-hub.deb
+build-flatpak/
+.flatpak-builder/
+.serena/
