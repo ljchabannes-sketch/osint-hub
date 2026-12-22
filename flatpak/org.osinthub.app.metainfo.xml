@@ -11,7 +11,7 @@
     <p>Locale d'abord : pas de compte, pas de télémétrie. L'application ne sert pas à constituer des dossiers sur des particuliers.</p>
   </description>
   <launchable type="desktop-id">org.osinthub.app.desktop</launchable>
-  <url type="homepage">https://github.com/osint-hub/osint-hub</url>
+  <url type="homepage">https://github.com/ljchabannes-sketch/osint-hub</url>
   <content_rating type="oars-1.1"/>
   <releases><release version="0.1.0" date="2026-12-22"/></releases>
 </component>

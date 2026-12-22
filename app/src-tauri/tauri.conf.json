@@ -35,7 +35,7 @@
     "longDescription": "Recherche fédérée dans des sources ouvertes, carte d'enquête, exploration automatique avec IA, veille et outils intégrés. Locale, sans compte ni télémétrie.",
     "licenseFile": "../../LICENSE",
     "publisher": "OSINT Hub",
-    "homepage": "https://github.com/osint-hub/osint-hub",
+    "homepage": "https://github.com/ljchabannes-sketch/osint-hub",
     "linux": {
       "deb": {
         "depends": [

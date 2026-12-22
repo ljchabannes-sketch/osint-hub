@@ -9,7 +9,7 @@ import httpx
 from .. import __version__
 from ..models import ConnectorMeta, Item
 
-USER_AGENT = f"OSINT-Hub/{__version__} (+https://github.com/osint-hub/osint-hub)"
+USER_AGENT = f"OSINT-Hub/{__version__} (+https://github.com/ljchabannes-sketch/osint-hub)"
 
 
 class RateLimiter:
