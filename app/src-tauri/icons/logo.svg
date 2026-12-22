@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2329"/><stop offset="1" stop-color="#14171b"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="#2e343c" stroke-width="8"/>
+  <!-- globe : contour, équateur, méridien -->
+  <g fill="none" stroke="#7c9ccf" stroke-linecap="round">
+    <circle cx="512" cy="512" r="280" stroke-width="44"/>
+    <ellipse cx="512" cy="512" rx="120" ry="280" stroke-width="22" opacity=".55"/>
+    <line x1="232" y1="512" x2="792" y2="512" stroke-width="22" opacity=".55"/>
+  </g>
+  <!-- liens entre sources -->
+  <g stroke="#e8ecf1" stroke-width="20" stroke-linecap="round">
+    <line x1="402" y1="398" x2="622" y2="450"/>
+    <line x1="622" y1="450" x2="470" y2="636"/>
+    <line x1="470" y1="636" x2="402" y2="398"/>
+  </g>
+  <g fill="#e8ecf1">
+    <circle cx="402" cy="398" r="40"/>
+    <circle cx="622" cy="450" r="40"/>
+    <circle cx="470" cy="636" r="40"/>
+  </g>
+</svg>

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import html
+import ipaddress
 import re
+import socket
 import time
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
@@ -17,27 +19,63 @@ import httpx
 from .connectors.base import USER_AGENT
 
 MAX_BYTES = 600_000
+MAX_REDIRECTS = 4
+FETCH_TIMEOUT = 20  # secondes, pour une page entière (redirections comprises)
+
+
+async def _public_host(url: str) -> bool:
+    """Refuse tout ce qui n'est pas une adresse publique joignable en 80/443 (localhost, réseau privé…)."""
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+        return False
+    if u.port not in (None, 80, 443):
+        return False
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80),
+                                                             type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    addrs = {ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos}
+    return bool(addrs) and all(a.is_global and not a.is_multicast for a in addrs)
 DOMAIN_RE = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:com|org|net|fr|eu|de|uk|io|gov|int|be|es|it|nl|ch))\b", re.I)
 
 
 class WebReader:
     def __init__(self, client: httpx.AsyncClient | None = None):
-        self.client = client or httpx.AsyncClient(timeout=10, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+        self.client = client or httpx.AsyncClient(timeout=10, follow_redirects=False, headers={"User-Agent": USER_AGENT})
         self.robots: dict[str, RobotFileParser | None] = {}
         self.last: dict[str, float] = {}
+
+    async def _get(self, url: str, limit: int) -> tuple[httpx.Response, str] | None:
+        """GET vers une adresse publique uniquement, redirections suivies à la main (chaque saut revérifié),
+        corps lu en flux et coupé à `limit` octets."""
+        for _ in range(MAX_REDIRECTS + 1):
+            if not await _public_host(url):
+                return None
+            async with self.client.stream("GET", url) as r:
+                if r.is_redirect and "location" in r.headers:
+                    url = urljoin(str(r.url), r.headers["location"])
+                    continue
+                buf = bytearray()
+                async for chunk in r.aiter_bytes():
+                    buf += chunk
+                    if len(buf) >= limit:
+                        break
+                return r, bytes(buf[:limit]).decode(r.encoding or "utf-8", errors="replace")
+        return None
 
     async def _allowed(self, url: str) -> bool:
         host = urlparse(url).netloc
         if host not in self.robots:
             rp = RobotFileParser()
             try:
-                r = await self.client.get(f"{urlparse(url).scheme}://{host}/robots.txt")
-                if r.status_code in (401, 403):
-                    self.robots[host] = None  # accès refusé : on s'abstient
+                got = await asyncio.wait_for(self._get(f"{urlparse(url).scheme}://{host}/robots.txt", 200_000), FETCH_TIMEOUT)
+                if got is None or got[0].status_code in (401, 403):
+                    self.robots[host] = None  # adresse non publique ou accès refusé : on s'abstient
                 else:
-                    rp.parse(r.text.splitlines() if r.status_code < 400 else [])
+                    rp.parse(got[1].splitlines() if got[0].status_code < 400 else [])
                     self.robots[host] = rp
-            except httpx.HTTPError:
+            except (httpx.HTTPError, asyncio.TimeoutError):
                 self.robots[host] = None
         rp = self.robots[host]
         return bool(rp) and rp.can_fetch(USER_AGENT, url)
@@ -52,12 +90,14 @@ class WebReader:
             await asyncio.sleep(wait)
         self.last[host] = time.monotonic()
         try:
-            r = await self.client.get(url)
-        except httpx.HTTPError:
+            got = await asyncio.wait_for(self._get(url, MAX_BYTES), FETCH_TIMEOUT)
+        except (httpx.HTTPError, asyncio.TimeoutError):
             return None
+        if got is None:
+            return None
+        r, raw = got
         if r.status_code >= 400 or "html" not in r.headers.get("content-type", "html"):
             return None
-        raw = r.text[:MAX_BYTES]
         links = [urljoin(str(r.url), h) for h in re.findall(r'href=["\']([^"\'#]+)', raw, re.I)]
         title = html.unescape((re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S) or [None, ""])[1]).strip()
         body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)

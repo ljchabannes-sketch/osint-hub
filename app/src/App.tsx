@@ -101,7 +101,7 @@ function AuditView() {
           onBlur={(e) => api.setRetention(Number(e.target.value)).then(reload)} /> jours
         <button onClick={exportJson}>Exporter</button>
         <button onClick={() => confirm("Effacer le journal d'audit ?") && api.clearAudit().then(reload)}>Effacer le journal</button>
-        <button onClick={() => confirm("Supprimer toutes les données locales (index et journal) ? Irréversible.") && api.wipe().then(reload)}>Tout supprimer</button>
+        <button onClick={() => confirm("Supprimer toutes les données locales (index, journal, cartes, mémoire, veilles) ? Irréversible.") && api.wipe().then(reload)}>Tout supprimer</button>
       </div>
       <table>
         <thead><tr><th>Date</th><th>Action</th><th>Requête</th><th>Sources</th><th>Résultats</th><th>Issue</th></tr></thead>
