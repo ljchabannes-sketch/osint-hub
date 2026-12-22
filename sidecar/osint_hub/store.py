@@ -156,5 +156,6 @@ class Store:
                 self.db.execute(f"DELETE FROM {t}")
             except Exception:  # noqa: BLE001
                 pass
+        self.db.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")  # purge les termes restés dans l'index
         self.db.commit()
         self.db.execute("VACUUM")  # efface physiquement les pages libérées du fichier

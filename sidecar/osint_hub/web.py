@@ -12,6 +12,7 @@ import re
 import socket
 import ssl
 import time
+import zlib
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
@@ -27,15 +28,15 @@ FETCH_TIMEOUT = 20  # secondes, pour une page entière (redirections comprises)
 
 async def _public_host(url: str) -> bool:
     """Refuse tout ce qui n'est pas une adresse publique joignable en 80/443 (localhost, réseau privé…)."""
-    u = urlparse(url)
-    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
-        return False
-    if u.port not in (None, 80, 443):
-        return False
     try:
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+            return False
+        if u.port not in (None, 80, 443):
+            return False
         infos = await asyncio.get_running_loop().getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80),
                                                              type=socket.SOCK_STREAM)
-    except OSError:
+    except (OSError, ValueError):  # adresse mal formée, port invalide, nom non encodable
         return False
     addrs = {ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos}
     return bool(addrs) and all(a.is_global and not a.is_multicast for a in addrs)
@@ -87,16 +88,28 @@ class WebReader:
         for _ in range(MAX_REDIRECTS + 1):
             if not await _public_host(url):
                 return None
-            async with self.client.stream("GET", url) as r:
+            async with self.client.stream("GET", url, headers={"Accept-Encoding": "gzip, deflate, identity"}) as r:
                 if r.is_redirect and "location" in r.headers:
                     url = urljoin(str(r.url), r.headers["location"])
                     continue
+                # Octets bruts, décompressés ici avec un plafond : une « bombe » gzip ne peut pas dépasser `limit`.
+                enc = r.headers.get("content-encoding", "identity").strip().lower()
+                if enc not in ("identity", "gzip", "deflate"):
+                    return None  # br, zstd ou encodages multiples : refusés
+                dec = zlib.decompressobj(16 + zlib.MAX_WBITS if enc == "gzip" else zlib.MAX_WBITS) if enc != "identity" else None
                 buf = bytearray()
-                async for chunk in r.aiter_bytes():
-                    buf += chunk
+                async for raw in r.aiter_raw():
+                    try:
+                        buf += dec.decompress(raw, limit - len(buf)) if dec else raw
+                    except zlib.error:
+                        return None
                     if len(buf) >= limit:
                         break
-                return r, bytes(buf[:limit]).decode(r.encoding or "utf-8", errors="replace")
+                try:
+                    text = bytes(buf[:limit]).decode(r.charset_encoding or "utf-8", errors="replace")
+                except LookupError:  # jeu de caractères inconnu annoncé par le site
+                    text = bytes(buf[:limit]).decode("utf-8", errors="replace")
+                return r, text
         return None
 
     async def _allowed(self, url: str) -> bool:
@@ -110,14 +123,17 @@ class WebReader:
                 else:
                     rp.parse(got[1].splitlines() if got[0].status_code < 400 else [])
                     self.robots[host] = rp
-            except (httpx.HTTPError, asyncio.TimeoutError):
+            except (httpx.HTTPError, httpx.InvalidURL, asyncio.TimeoutError, ValueError):
                 self.robots[host] = None
         rp = self.robots[host]
         return bool(rp) and rp.can_fetch(USER_AGENT, url)
 
     async def fetch(self, url: str) -> dict | None:
         """Renvoie {url, title, text, links, domains} ou None si interdit / inaccessible."""
-        if not url.startswith(("http://", "https://")) or not await self._allowed(url):
+        try:
+            if not url.startswith(("http://", "https://")) or not await self._allowed(url):
+                return None
+        except (httpx.InvalidURL, ValueError):
             return None
         host = urlparse(url).netloc
         wait = 2 - (time.monotonic() - self.last.get(host, 0))
@@ -126,7 +142,7 @@ class WebReader:
         self.last[host] = time.monotonic()
         try:
             got = await asyncio.wait_for(self._get(url, MAX_BYTES), FETCH_TIMEOUT)
-        except (httpx.HTTPError, asyncio.TimeoutError):
+        except (httpx.HTTPError, httpx.InvalidURL, asyncio.TimeoutError, ValueError):
             return None
         if got is None:
             return None
