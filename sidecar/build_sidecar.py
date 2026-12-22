@@ -32,7 +32,7 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     dest = OUT / f"osint-hub-sidecar-{target_triple()}{ext}"
     shutil.copy2(ROOT / "dist" / f"osint-hub-sidecar{ext}", dest)
-    print(f"→ {dest}")
+    print(f"-> {dest}")
 
 
 if __name__ == "__main__":

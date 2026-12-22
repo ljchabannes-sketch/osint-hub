@@ -20,7 +20,7 @@ jobs:
           - os: ubuntu-22.04     # glibc ancienne : l'AppImage tourne sur la plupart des distributions
           - os: windows-latest
           - os: macos-latest     # Apple Silicon
-          - os: macos-13         # Intel (le moteur Python se construit en natif, pas de compilation croisée)
+          - os: macos-15-intel   # Intel (le moteur Python se construit en natif, pas de compilation croisée)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,7 @@ jobs:
         with: { node-version: 20 }
       - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.12" }   # onnxruntime n'a pas encore de paquets pour les Python plus récents
       - name: dépendances système (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -35,6 +36,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - name: moteur autonome (PyInstaller)
         working-directory: sidecar
+        env: { PYTHONUTF8: "1" }
         run: uv sync && uv run python build_sidecar.py
       - name: dépendances de l'interface
         working-directory: app

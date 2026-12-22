@@ -151,7 +151,7 @@ class Store:
 
     def wipe(self) -> None:
         self.db.executescript("DELETE FROM items; DELETE FROM audit; DELETE FROM memory;")
-        for t in ("alerts", "watches", "cases"):  # tables créées par d'autres modules, si présentes
+        for t in ("alerts", "watches", "cases", "subjects"):  # tables créées par d'autres modules, si présentes
             try:
                 self.db.execute(f"DELETE FROM {t}")
             except Exception:  # noqa: BLE001

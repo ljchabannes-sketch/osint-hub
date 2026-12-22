@@ -18,6 +18,8 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 **Mémoire.** Une question déjà posée est reconnue, même formulée autrement. L'ancienne carte est proposée, les résultats nouveaux sont signalés, et une nouvelle exploration est comparée à la précédente (entités apparues ou disparues).
 
+**Suivi par sujet.** La mémoire est aussi rangée par sujet : « airbus.com est en ligne ? » et « parle-moi d'airbus.com » sont le même sujet. À chaque retour, l'état est revérifié (DNS, adresses IP, ports déjà indexés, page d'accueil ; ou résultats pour un sujet général) et ce qui a changé est signalé, avec toutes les formulations utilisées et un avertissement si le contexte d'enquête a changé.
+
 **Veille.** Une question peut être ré-explorée automatiquement (6 h à 1 mois) ; une alerte signale ce qui a changé. Tourne tant que l'application est ouverte.
 
 **Assistant.** Barre latérale de discussion qui voit la carte ouverte, lance seule des recherches en lecture et propose les actions qui modifient la carte (ajouter, explorer, surveiller) : vous les validez d'un clic.

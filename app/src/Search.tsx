@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { activeCase, api, cases, Item, memory, SearchResult, Source } from "./api";
+import { activeCase, api, cases, Item, memory, SearchResult, Source, subjects, SubjectTrack } from "./api";
 import type { ExploreRequest } from "./Board";
 
 type Partial = { stream_id: string; source: string; items: Item[]; error: string | null };
@@ -36,6 +36,10 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
   const [sort, setSort] = useState<Sort>("relevance");
 
   const [res, setRes] = useState<SearchResult | null>(null);
+  const [context, setContext] = useState(() => localStorage.getItem("osint-context") ?? "");
+  const [subject, setSubject] = useState<SubjectTrack | null>(null);
+  const [subjectBusy, setSubjectBusy] = useState(false);
+  useEffect(() => { localStorage.setItem("osint-context", context); }, [context]);
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [err, setErr] = useState("");
@@ -57,7 +61,7 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
 
   async function run(query = q) {
     if (!query.trim() || busy) return;
-    setQ(query); setBusy(true); setErr(""); setElapsed(0); setTypeTab("all");
+    setQ(query); setBusy(true); setErr(""); setElapsed(0); setTypeTab("all"); setSubject(null);
     // affichage progressif : chaque source s'ajoute dès qu'elle répond, puis le classement final remplace tout
     const stream_id = crypto.randomUUID();
     const partial: SearchResult = { query, items: [], errors: {}, refused: null };
@@ -76,11 +80,18 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
     const days = PERIODS[period];
     const date_from = days ? new Date(Date.now() - days * 864e5).toISOString().slice(0, 10) : undefined;
     try {
-      setRes(await api.search(query, {
+      const final = await api.search(query, {
         sources: selSources.length && selSources.length < sources.length ? selSources : undefined,
         entity_types: types.length ? types : undefined,
         country: country || undefined, date_from,
-      }, live, stream_id));
+      }, live, stream_id);
+      setRes(final);
+      if (!final.refused) {
+        // suivi par sujet : même sujet quelle que soit la formulation, état revérifié, changements signalés
+        setSubjectBusy(true);
+        subjects.track(query, context, final.items.slice(0, 30).map((i) => i.uid))
+          .then(setSubject).catch(() => {}).finally(() => setSubjectBusy(false));
+      }
     } catch (x) { setErr(String(x)); } finally { unlisten(); setBusy(false); reloadRecent(); }
   }
 
@@ -154,6 +165,9 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
                 {Object.keys(PERIODS).map((p) => <option key={p}>{p}</option>)}
               </select>
             </label>
+            <label title="Nom de l'enquête en cours : signalé si vous revenez sur un sujet dans un autre contexte">Contexte
+              <input value={context} onChange={(e) => setContext(e.target.value)} placeholder="ex. audit fournisseurs" style={{ width: 160 }} />
+            </label>
             <label className="switch" title="Décoché : uniquement l'index local, sans réseau">
               <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Interroger les sources en direct
             </label>
@@ -206,6 +220,29 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
           ))}
           <span className="muted"> Les résultats marqués <i className="badge-new">nouveau</i> n'étaient pas encore dans votre index.</span>
           <button className="link" onClick={() => onExplore({ question: res.query, depth, maxNodes })}>Ré-explorer et comparer</button>
+        </div>
+      )}
+
+      {subjectBusy && <div className="memory muted small">Vérification de l'état actuel du sujet…</div>}
+      {subject && (subject.known || subject.kind === "domain") && (
+        <div className={`memory subject ${subject.changes.length ? "changed" : ""}`}>
+          <div>
+            <b>Sujet : {subject.key}</b>{" "}
+            <span className="muted">
+              {subject.known ? `vu ${subject.times_seen} fois, dernière fois le ${subject.last_seen?.slice(0, 10)}` : "premier suivi"}
+            </span>
+          </div>
+          {subject.context_changed && (
+            <div className="warn small">Contexte différent : avant « {subject.previous_context} », maintenant « {context} ».</div>
+          )}
+          {subject.known && (subject.changes.length ? (
+            <div><b>Ce qui a changé :</b><ul>{subject.changes.map((c) => <li key={c}>{c}</li>)}</ul></div>
+          ) : <div className="small">Rien n'a changé depuis la dernière fois, même avec une autre formulation.</div>)}
+          <div className="small">Maintenant : {subject.now}</div>
+          {subject.phrasings.length > 1 && (
+            <div className="muted small">Formulations : {subject.phrasings.map((p) => `« ${p} »`).join(", ")}</div>
+          )}
+          <div className="muted small">Source : {subject.proof}</div>
         </div>
       )}
 

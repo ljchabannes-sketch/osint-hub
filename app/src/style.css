@@ -263,3 +263,9 @@ table.mini td, table.mini th { padding: 4px 8px; }
 .globe-detail p { margin: 0; }
 .maplibregl-ctrl-group { background: var(--card) !important; border-radius: var(--r) !important; }
 .maplibregl-ctrl-attrib { font-size: 10px; }
+
+/* --- suivi par sujet --- */
+.memory.subject { display: flex; flex-direction: column; gap: 4px; }
+.memory.subject.changed { border-color: var(--accent); }
+.memory.subject ul { margin: 2px 0 0 18px; padding: 0; }
+.warn { color: #e0a458; }

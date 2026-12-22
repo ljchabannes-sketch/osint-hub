@@ -74,6 +74,15 @@ export const explore = {
   aiStatus: () => rpc<{ provider: string | null; ollama_models: string[] }>("ai_status"),
 };
 
+export type SubjectTrack = {
+  key: string; kind: "domain" | "topic"; known: boolean; times_seen: number; phrasings: string[];
+  now: string; before: string | null; last_seen: string | null; proof: string; changes: string[];
+  previous_context: string | null; context_changed: boolean;
+};
+export const subjects = {
+  track: (question: string, context: string, result_uids: string[]) => rpc<SubjectTrack>("subject_track", { question, context, result_uids }),
+};
+
 export const memory = {
   similar: (question: string, kind?: string) => rpc<MemoryHit[]>("memory_similar", { question, kind }),
   recent: (limit = 20) => rpc<{ id: number; ts: string; kind: string; question: string; case_id: string | null; n_results: number }[]>("memory_recent", { limit }),

@@ -28,6 +28,8 @@ class Api:
         self.cases = Cases(self.store)
         from .watch import Watches
         self.watches = Watches(self.store)
+        from .subjects import Subjects
+        self.subjects = Subjects(self.store)
 
     async def search(self, query: str, filters: dict | None = None, live: bool = True,
                      stream_id: str | None = None):
@@ -161,6 +163,23 @@ class Api:
         if not v.allowed:
             raise ValueError(f"{v.reason} {v.alternative}")
         return self.watches.add(question, interval_hours, case_id, depth, max_nodes)
+
+    # --- suivi par sujet (même sujet, autres formulations ; revérification et changements) ---
+    async def subject_track(self, question: str, context: str = "", result_uids: list[str] | None = None):
+        from .policy import check_query
+        v = check_query(question)
+        if not v.allowed:
+            raise ValueError(f"{v.reason} {v.alternative}")
+        out = await self.subjects.track(question, context, result_uids)
+        self.store.audit("subject", question, ["dns.google", "internetdb.shodan.io"] if out["kind"] == "domain" else [],
+                         len(out["changes"]), "ok")
+        return out
+
+    async def subject_list(self, limit: int = 50):
+        return self.subjects.list(limit)
+
+    async def subject_forget(self, key: str):
+        self.subjects.forget(key)
 
     async def watch_list(self):
         return self.watches.list()
