@@ -10,10 +10,12 @@ import html
 import ipaddress
 import re
 import socket
+import ssl
 import time
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
+import httpcore
 import httpx
 
 from .connectors.base import USER_AGENT
@@ -40,9 +42,42 @@ async def _public_host(url: str) -> bool:
 DOMAIN_RE = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:com|org|net|fr|eu|de|uk|io|gov|int|be|es|it|nl|ch))\b", re.I)
 
 
+class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
+    """Résout, vérifie et se connecte à l'adresse vérifiée elle-même : une seconde résolution DNS
+    (rebinding) ne peut pas renvoyer vers une adresse privée. SNI et certificat restent ceux du nom d'hôte."""
+
+    def __init__(self) -> None:
+        self._inner = httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            raise httpcore.ConnectError(str(e)) from e
+        addrs = [ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos]
+        if not addrs or not all(a.is_global and not a.is_multicast for a in addrs):
+            raise httpcore.ConnectError("adresse non publique refusée")
+        return await self._inner.connect_tcp(str(addrs[0]), port, timeout=timeout,
+                                             local_address=local_address, socket_options=socket_options)
+
+    async def connect_unix_socket(self, *args, **kwargs):
+        raise httpcore.ConnectError("sockets unix désactivées")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def _public_client() -> httpx.AsyncClient:
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool = httpcore.AsyncConnectionPool(ssl_context=ssl.create_default_context(),  # noqa: SLF001
+                                                   network_backend=_PublicOnlyBackend())
+    return httpx.AsyncClient(transport=transport, timeout=10, follow_redirects=False, trust_env=False,
+                             headers={"User-Agent": USER_AGENT})
+
+
 class WebReader:
     def __init__(self, client: httpx.AsyncClient | None = None):
-        self.client = client or httpx.AsyncClient(timeout=10, follow_redirects=False, headers={"User-Agent": USER_AGENT})
+        self.client = client or _public_client()
         self.robots: dict[str, RobotFileParser | None] = {}
         self.last: dict[str, float] = {}
 
