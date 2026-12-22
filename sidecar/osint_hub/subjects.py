@@ -116,28 +116,35 @@ class Subjects:
         r = self.db.execute("SELECT * FROM subjects WHERE key=?", (key,)).fetchone()
         if not r:
             return None
-        return dict(r) | {"phrasings": json.loads(r["phrasings"]), "state": json.loads(r["state"] or "{}")}
+        ph = [p if isinstance(p, dict) else {"q": p, "ts": r["last_seen"]} for p in json.loads(r["phrasings"])]
+        return dict(r) | {"phrasings": ph, "state": json.loads(r["state"] or "{}")}
 
     async def track(self, question: str, context: str = "", result_uids: list[str] | None = None,
-                    reader=None) -> dict:
+                    reader=None, live: bool = False) -> dict:
+        """`live=False` (par défaut) : aucune requête réseau, l'état d'un domaine n'est pas revérifié."""
         key, kind = subject_of(question)
         old = self.get(key)
-        if kind == "domain":
+        checked = True
+        if kind == "domain" and live:
             state, proof = await domain_state(key, reader)
+        elif kind == "domain":
+            checked = False
+            state = old["state"] if old else {}
+            proof = (old["proof"] if old else "") + " — non revérifié (sources en direct désactivées)"
         else:
             state, proof = {"results": sorted(result_uids or [])}, "résultats de la recherche fédérée"
-        diff = changes(old["state"], state, kind) if old else []
-        phrasings = (old["phrasings"] if old else [])
-        if question not in phrasings:
-            phrasings = (phrasings + [question])[-20:]
+        diff = changes(old["state"], state, kind) if old and checked else []
+        ts = now_iso()
+        phrasings = [p for p in (old["phrasings"] if old else []) if p["q"] != question] + [{"q": question, "ts": ts}]
+        phrasings = phrasings[-20:]
         out = {
             "key": key, "kind": kind, "known": bool(old), "times_seen": (old["times_seen"] if old else 0) + 1,
-            "phrasings": phrasings, "now": describe(state, kind), "proof": proof,
+            "phrasings": [p["q"] for p in phrasings], "checked": checked,
+            "now": describe(state, kind) if state else "état inconnu (pas encore vérifié)", "proof": proof,
             "before": describe(old["state"], kind) if old else None, "last_seen": old["last_seen"] if old else None,
             "changes": diff, "previous_context": old["context"] if old else None,
             "context_changed": bool(old and old["context"] and context and old["context"] != context),
         }
-        ts = now_iso()
         self.db.execute(
             "INSERT INTO subjects(key, kind, times_seen, phrasings, context, state, proof, first_seen, last_seen) "
             "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET times_seen=excluded.times_seen, "
@@ -156,3 +163,27 @@ class Subjects:
     def forget(self, key: str) -> None:
         self.db.execute("DELETE FROM subjects WHERE key=?", (key,))
         self.db.commit()
+
+    def forget_question(self, question: str) -> None:
+        """Retire une formulation ; le sujet disparaît s'il n'en reste aucune."""
+        key, _ = subject_of(question)
+        old = self.get(key)
+        if not old:
+            return
+        rest = [p for p in old["phrasings"] if normalize(p["q"]) != normalize(question)]
+        if rest:
+            self.db.execute("UPDATE subjects SET phrasings=? WHERE key=?", (json.dumps(rest, ensure_ascii=False), key))
+        else:
+            self.db.execute("DELETE FROM subjects WHERE key=?", (key,))
+        self.db.commit()
+
+    def apply_retention(self, cutoff: str) -> int:
+        """Supprime les sujets non revus depuis `cutoff` et les formulations plus anciennes que `cutoff`."""
+        n = self.db.execute("DELETE FROM subjects WHERE last_seen < ?", (cutoff,)).rowcount
+        for key in [r["key"] for r in self.db.execute("SELECT key FROM subjects")]:
+            old = self.get(key)
+            rest = [p for p in old["phrasings"] if p["ts"] >= cutoff]
+            if len(rest) != len(old["phrasings"]):
+                self.db.execute("UPDATE subjects SET phrasings=? WHERE key=?", (json.dumps(rest, ensure_ascii=False), key))
+        self.db.commit()
+        return n

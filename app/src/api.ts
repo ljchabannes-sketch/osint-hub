@@ -76,11 +76,11 @@ export const explore = {
 
 export type SubjectTrack = {
   key: string; kind: "domain" | "topic"; known: boolean; times_seen: number; phrasings: string[];
-  now: string; before: string | null; last_seen: string | null; proof: string; changes: string[];
+  now: string; checked: boolean; before: string | null; last_seen: string | null; proof: string; changes: string[];
   previous_context: string | null; context_changed: boolean;
 };
 export const subjects = {
-  track: (question: string, context: string, result_uids: string[]) => rpc<SubjectTrack>("subject_track", { question, context, result_uids }),
+  track: (question: string, context: string, result_uids: string[], live: boolean) => rpc<SubjectTrack>("subject_track", { question, context, result_uids, live }),
 };
 
 export const memory = {

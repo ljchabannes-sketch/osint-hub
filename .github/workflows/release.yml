@@ -20,7 +20,6 @@ jobs:
           - os: ubuntu-22.04     # glibc ancienne : l'AppImage tourne sur la plupart des distributions
           - os: windows-latest
           - os: macos-latest     # Apple Silicon
-          - os: macos-15-intel   # Intel (le moteur Python se construit en natif, pas de compilation croisée)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -147,6 +147,8 @@ class Store:
         n += self.db.execute("DELETE FROM audit WHERE ts < ?", (cutoff,)).rowcount
         n += self.db.execute("DELETE FROM memory WHERE ts < ?", (cutoff,)).rowcount
         self.db.commit()
+        from .subjects import Subjects  # suivi par sujet : même durée de conservation
+        n += Subjects(self).apply_retention(cutoff)
         return n
 
     def wipe(self) -> None:

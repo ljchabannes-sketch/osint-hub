@@ -89,7 +89,7 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
       if (!final.refused) {
         // suivi par sujet : même sujet quelle que soit la formulation, état revérifié, changements signalés
         setSubjectBusy(true);
-        subjects.track(query, context, final.items.slice(0, 30).map((i) => i.uid))
+        subjects.track(query, context, final.items.slice(0, 30).map((i) => i.uid), live)
           .then(setSubject).catch(() => {}).finally(() => setSubjectBusy(false));
       }
     } catch (x) { setErr(String(x)); } finally { unlisten(); setBusy(false); reloadRecent(); }
@@ -279,7 +279,13 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
           </div>
 
           {busy && <p className="muted">Résultats provisoires — classement final quand toutes les sources auront répondu…</p>}
-          {!busy && shown.length === 0 && <p className="muted">Aucun résultat dans les sources interrogées pour ces critères.</p>}
+          {!busy && shown.length === 0 && (() => {
+            const down = Object.entries(res?.errors ?? {}).filter(([, e]) => !/clé|key|e-mail/i.test(e)).map(([n]) => n);
+            return <p className="muted">
+              Aucun résultat pour ces critères.
+              {down.length > 0 && <> Sources indisponibles en ce moment : {down.join(", ")} (surcharge ou délai dépassé). Réessayez dans quelques minutes.</>}
+            </p>;
+          })()}
           {shown.map((i) => <Result key={i.uid} showNew={(res.previous?.length ?? 0) > 0} item={i} label={sources.find((s) => s.name === i.source)?.label ?? i.source} />)}
         </>
       )}

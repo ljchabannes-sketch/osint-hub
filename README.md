@@ -56,7 +56,17 @@ Téléchargez le fichier de votre système dans les [versions publiées](../../r
 | Linux (Flatpak) | `osint-hub.flatpak` | `flatpak install --user osint-hub.flatpak` |
 | Debian, Ubuntu | `.deb` | `sudo apt install ./OSINT*.deb` |
 | Windows | `.msi` ou `-setup.exe` | double-clic |
-| macOS | `.dmg` (Apple Silicon ou Intel) | glisser dans Applications |
+| macOS (Apple Silicon) | `.dmg` | glisser dans Applications |
+
+### Linux : commande `osint-hub` et logo dans la barre des tâches
+
+Le `.deb` installe déjà la commande `osint-hub` et l'entrée de menu. Avec l'AppImage, ce script fait la même chose pour votre utilisateur, sans `sudo` :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ljchabannes-sketch/osint-hub/main/scripts/install-linux.sh | sh
+```
+
+Ensuite, lancez `osint-hub` dans un terminal (Flatpak : `flatpak run org.osinthub.app`). Désinstallation : `sh install-linux.sh --uninstall`.
 
 Les versions ne sont pas encore signées : Windows SmartScreen et macOS Gatekeeper afficheront un avertissement (macOS : clic droit → Ouvrir).
 

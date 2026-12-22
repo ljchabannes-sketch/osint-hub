@@ -28,3 +28,25 @@ async def test_suivi_sujet_topic(tmp_path):
     assert b["known"] and b["times_seen"] == 2 and len(b["phrasings"]) == 2
     assert b["context_changed"] and b["previous_context"] == "dossier A"
     assert "1 résultat(s) nouveau(x)" in b["changes"] and "1 résultat(s) disparu(s)" in b["changes"]
+
+
+async def test_hors_ligne_aucun_reseau_et_oubli(tmp_path):
+    store = Store(str(tmp_path / "t.db"))
+    s = Subjects(store)
+    a = await s.track("airbus.com est en ligne ?", live=False)  # aucun appel réseau possible ici
+    assert not a["checked"] and a["changes"] == []
+    await s.track("parle moi de airbus.com")
+    s.forget_question("airbus.com est en ligne ?")
+    assert [p["q"] for p in s.get("airbus.com")["phrasings"]] == ["parle moi de airbus.com"]
+    s.forget_question("parle moi de airbus.com")
+    assert s.get("airbus.com") is None
+
+
+async def test_retention(tmp_path):
+    store = Store(str(tmp_path / "t.db"))
+    s = Subjects(store)
+    await s.track("parle moi de dassault aviation", result_uids=["x"])
+    store.db.execute("UPDATE subjects SET last_seen='2000-01-01T00:00:00+00:00'")
+    store.db.commit()
+    store.apply_retention()
+    assert s.get(subject_of_key := "dassault aviation") is None, subject_of_key

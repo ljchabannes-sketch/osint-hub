@@ -167,3 +167,15 @@ async def test_search_streams_partials_per_source(store):
     assert partial["gleif"]["error"] and partial["ted"]["items"][0]["source"] == "ted"
     assert all(p["stream_id"] == "s1" for p in partial.values())
     assert final["items"]  # le résultat final classé arrive après les partiels
+
+
+def test_index_local_ignore_les_resultats_hors_sujet():
+    from osint_hub.models import Item
+    from osint_hub.search import relevant
+    anthropic = Item(source="crtsh", source_id="a", title="red.anthropic.com", snippet="Émetteur : Google Trust Services",
+                     url="https://crt.sh/?q=red.anthropic.com", entity_type="domain")
+    google = Item(source="crtsh", source_id="g", title="mail.google.com", snippet="", url="", entity_type="domain")
+    assert not relevant("google.com", anthropic)  # « Google » dans l'émetteur ne suffit pas
+    assert relevant("google.com", google)
+    assert relevant("Dassault Aviation", Item(source="x", source_id="d", title="DASSAULT AVIATION", snippet="", url="",
+                                              entity_type="organization"))

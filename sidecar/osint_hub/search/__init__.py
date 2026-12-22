@@ -1,6 +1,8 @@
 """Recherche fédérée : connecteurs en parallèle → index local → hybride BM25 + vecteurs (RRF) → rerank."""
 from __future__ import annotations
 
+import re
+
 import asyncio
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
@@ -66,6 +68,28 @@ def dedupe(items: list[Item]) -> list[Item]:
             seen.update((it.dedup_key, it.uid))
             out.append(it)
     return out
+
+
+GENERIC = {"www", "http", "https", "com", "org", "net", "fr", "eu", "io", "de", "uk", "co", "gov", "int", "info",
+           "le", "la", "les", "un", "une", "des", "du", "et", "en", "sur", "the", "of", "and", "inc", "sa", "sas"}
+DOMAIN_Q = re.compile(r"^\s*(?:https?://)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,24})/?\s*$", re.I)
+SEMANTIC_MIN = 0.55  # un résultat trouvé seulement « par le sens » doit être vraiment proche
+
+
+def key_terms(query: str) -> list[str]:
+    """Termes qui identifient vraiment le sujet (sans « com », « www », mots vides…)."""
+    words = "".join(c if c.isalnum() else " " for c in query.lower()).split()
+    return [w for w in words if len(w) > 1 and w not in GENERIC]
+
+
+def relevant(query: str, it: Item) -> bool:
+    """Un résultat de l'index local doit concerner la requête, pas seulement partager « .com »."""
+    hay = f"{it.title} {it.snippet} {it.url}".lower()
+    m = DOMAIN_Q.match(query)
+    if m:  # requête = un domaine : le résultat doit être ce domaine ou un de ses sous-domaines / le citer
+        return m.group(1).lower().removeprefix("www.") in hay
+    terms = key_terms(query)
+    return not terms or any(t in hay for t in terms)
 
 
 def lexical_rerank(query: str, items: list[Item]) -> list[Item]:
@@ -146,9 +170,12 @@ class Engine:
             fresh_new = set()  # index local seul : tout est « déjà vu »
 
         # hybride sur l'index local (qui contient maintenant les résultats frais)
-        bm = [(i, s) for i, s in self.store.bm25(query, limit=200) if filters.match(i)]
+        bm = [(i, s) for i, s in self.store.bm25(" ".join(key_terms(query)) or query, limit=200)
+              if filters.match(i) and relevant(query, i)]
         qv = self.embedder.embed([query])[0]
-        vec = sorted(((i, cosine(qv, v)) for i, v in self.store.vectors() if filters.match(i)),
+        vec = sorted(((i, c) for i, v in self.store.vectors() if filters.match(i)
+                      and ((c := cosine(qv, v)) >= SEMANTIC_MIN or relevant(query, i))
+                      and (not DOMAIN_Q.match(query) or relevant(query, i))),
                      key=lambda x: x[1], reverse=True)[:200]
         by_uid = {i.uid: i for i, _ in bm} | {i.uid: i for i, _ in vec}
         scores = rrf([[i.uid for i, _ in bm], [i.uid for i, _ in vec]])

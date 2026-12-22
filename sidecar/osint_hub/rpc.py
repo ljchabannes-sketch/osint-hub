@@ -165,13 +165,14 @@ class Api:
         return self.watches.add(question, interval_hours, case_id, depth, max_nodes)
 
     # --- suivi par sujet (même sujet, autres formulations ; revérification et changements) ---
-    async def subject_track(self, question: str, context: str = "", result_uids: list[str] | None = None):
+    async def subject_track(self, question: str, context: str = "", result_uids: list[str] | None = None,
+                            live: bool = False):
         from .policy import check_query
         v = check_query(question)
         if not v.allowed:
             raise ValueError(f"{v.reason} {v.alternative}")
-        out = await self.subjects.track(question, context, result_uids)
-        self.store.audit("subject", question, ["dns.google", "internetdb.shodan.io"] if out["kind"] == "domain" else [],
+        out = await self.subjects.track(question, context, result_uids, live=live)
+        self.store.audit("subject", question, ["dns.google", "internetdb.shodan.io"] if out["kind"] == "domain" and live else [],
                          len(out["changes"]), "ok")
         return out
 
@@ -250,7 +251,10 @@ class Api:
         return self.engine.memory.recent(limit)
 
     async def memory_forget(self, id: int):
+        r = self.store.db.execute("SELECT question FROM memory WHERE id=?", (id,)).fetchone()
         self.engine.memory.forget(id)
+        if r:
+            self.subjects.forget_question(r["question"])  # la question oubliée sort aussi du suivi par sujet
         return True
 
     async def sources(self):
