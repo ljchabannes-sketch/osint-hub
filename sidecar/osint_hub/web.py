@@ -6,6 +6,7 @@ domaine toutes les 2 s, taille plafonnée. Le texte des pages sert d'indice ; la
 from __future__ import annotations
 
 import asyncio
+import codecs
 import html
 import ipaddress
 import re
@@ -23,6 +24,33 @@ from .connectors.base import USER_AGENT
 
 MAX_BYTES = 600_000
 MAX_REDIRECTS = 4
+# Jeux de caractères du web acceptés ; tout autre (punycode, unicode_escape…) est lu en UTF-8.
+WEB_CHARSETS = {"utf-8", "utf-16", "utf-16-le", "utf-16-be", "ascii", "latin-1", "shift_jis", "euc_jp", "euc_kr",
+                "gb2312", "gbk", "gb18030", "big5", "koi8-r", "koi8-u", "iso2022_jp"}
+
+
+def _charset(name: str | None) -> str:
+    try:
+        c = codecs.lookup(name or "utf-8").name
+    except LookupError:
+        return "utf-8"
+    return c if c in WEB_CHARSETS or c.startswith(("iso8859-", "cp125")) else "utf-8"
+
+
+def _join(base: str, href: str) -> str | None:
+    try:
+        u = urljoin(base, href)
+        urlparse(u).netloc  # noqa: B018  lève ValueError sur un hôte mal formé
+        return u
+    except ValueError:
+        return None
+
+
+def _netloc(u: str) -> str:
+    try:
+        return urlparse(u).netloc
+    except ValueError:
+        return ""
 FETCH_TIMEOUT = 20  # secondes, pour une page entière (redirections comprises)
 
 
@@ -97,19 +125,16 @@ class WebReader:
                 if enc not in ("identity", "gzip", "deflate"):
                     return None  # br, zstd ou encodages multiples : refusés
                 dec = zlib.decompressobj(16 + zlib.MAX_WBITS if enc == "gzip" else zlib.MAX_WBITS) if enc != "identity" else None
-                buf = bytearray()
+                buf, received = bytearray(), 0
                 async for raw in r.aiter_raw():
+                    received += len(raw)
                     try:
                         buf += dec.decompress(raw, limit - len(buf)) if dec else raw
                     except zlib.error:
                         return None
-                    if len(buf) >= limit:
+                    if len(buf) >= limit or received > limit or (dec is not None and dec.eof):
                         break
-                try:
-                    text = bytes(buf[:limit]).decode(r.charset_encoding or "utf-8", errors="replace")
-                except LookupError:  # jeu de caractères inconnu annoncé par le site
-                    text = bytes(buf[:limit]).decode("utf-8", errors="replace")
-                return r, text
+                return r, bytes(buf[:limit]).decode(_charset(r.charset_encoding), errors="replace")
         return None
 
     async def _allowed(self, url: str) -> bool:
@@ -149,11 +174,11 @@ class WebReader:
         r, raw = got
         if r.status_code >= 400 or "html" not in r.headers.get("content-type", "html"):
             return None
-        links = [urljoin(str(r.url), h) for h in re.findall(r'href=["\']([^"\'#]+)', raw, re.I)]
+        links = [u for h in re.findall(r'href=["\']([^"\'#]+)', raw, re.I) if (u := _join(str(r.url), h))]
         title = html.unescape((re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S) or [None, ""])[1]).strip()
         body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
         text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", body)).split())
-        domains = {urlparse(u).netloc.lower().removeprefix("www.") for u in links if urlparse(u).netloc}
+        domains = {n.lower().removeprefix("www.") for u in links if (n := _netloc(u))}
         domains |= {d.lower().removeprefix("www.") for d in DOMAIN_RE.findall(text)}
         domains.discard(host.lower().removeprefix("www."))
         return {"url": str(r.url), "title": title, "text": text[:50_000], "links": links[:500], "domains": sorted(domains)}

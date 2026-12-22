@@ -104,7 +104,10 @@ async def web_candidates(nodes: list[dict], edges: list[dict], reader, max_pages
     for k, a in enumerate(targets):
         if progress:
             await progress(f"Lecture de la page {k + 1}/{len(targets)} : {page_url(a)}")
-        page = await reader.fetch(page_url(a))
+        try:
+            page = await reader.fetch(page_url(a))
+        except Exception:  # noqa: BLE001  une page défaillante n'interrompt pas l'analyse
+            page = None
         if not page:
             continue
         text = norm_name(page["text"])
