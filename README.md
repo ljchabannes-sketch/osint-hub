@@ -12,9 +12,9 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 **Carte d'enquête.** Les entités sont des nœuds, les relations des liens sourcés. Clic droit sur un nœud pour pivoter (maison mère, filiales, marchés, certificats, archives…). Export Markdown avec citations numérotées.
 
-**Exploration automatique.** À partir d'une question, l'application cherche, trie les pistes avec l'IA, pivote sur plusieurs niveaux et construit la carte seule, puis rédige une synthèse qui distingue faits sourcés, déductions et incertitudes.
+**Exploration automatique.** À partir d'une question, l'application cherche, trie les pistes avec l'IA, pivote sur plusieurs niveaux et construit la carte seule. L'IA pose ensuite des hypothèses et choisit elle-même jusqu'à trois séries de recherches complémentaires, puis rédige une synthèse qui distingue faits sourcés, déductions et incertitudes.
 
-**Liens entre sources.** Rapprochement des entités d'une source à l'autre (même entité, attributaire d'un marché, domaine cité) et lecture des pages web publiques des entités, robots.txt respecté. L'IA vérifie chaque lien ; tous restent « à vérifier » jusqu'à validation.
+**Liens entre sources.** Rapprochement des entités d'une source à l'autre à partir d'identifiants exacts (SIREN, LEI, ROR, CVE…) et d'indices faibles qui se cumulent : dirigeant déclaré en commun, partie d'un marché, terme rare, même date, voisins communs. Lecture des pages web publiques des entités, robots.txt respecté. L'IA vérifie chaque piste, indique sa force (établi, probable, faible) et l'explication banale possible, puis cherche les liens discrets que les règles ont manqués ; elle doit citer un extrait exact des deux entités, contrôlé par l'application. Tous les liens restent « à vérifier » jusqu'à validation.
 
 **Mémoire.** Une question déjà posée est reconnue, même formulée autrement. L'ancienne carte est proposée, les résultats nouveaux sont signalés, et une nouvelle exploration est comparée à la précédente (entités apparues ou disparues).
 
@@ -22,9 +22,9 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 **Veille.** Une question peut être ré-explorée automatiquement (6 h à 1 mois) ; une alerte signale ce qui a changé. Tourne tant que l'application est ouverte.
 
-**Assistant.** Barre latérale de discussion qui voit la carte ouverte, lance seule des recherches en lecture et propose les actions qui modifient la carte (ajouter, explorer, surveiller) : vous les validez d'un clic.
+**Assistant.** Barre latérale de discussion qui voit la carte ouverte, enquête seule (jusqu'à dix étapes de lecture : recherche, registres liés, pages publiques, analyse de domaine, failles exploitées, indices communs) et propose les actions qui modifient la carte (ajouter, explorer, surveiller) : vous les validez d'un clic.
 
-**Outils intégrés.** Séismes (USGS), feux (NASA FIRMS), trafic aérien ADS-B (zone, militaires, squawks d'urgence), navires AIS, satellites (CelesTrak), exposition d'une IP ou d'un domaine (DNS, Shodan InternetDB, sans scan), enregistrement de domaine (RDAP), infrastructures OpenStreetMap, lieux Wikipédia, position du soleil et ombres, métadonnées d'image (GPS arrondi au niveau ville), estimation de foule, requêtes de recherche avancée. Plus un catalogue d'outils externes ouverts dans le navigateur.
+**Outils intégrés.** Séismes (USGS), feux (NASA FIRMS), trafic aérien ADS-B (zone, militaires, squawks d'urgence), navires AIS, satellites (CelesTrak), exposition d'une IP ou d'un domaine (DNS, Shodan InternetDB, sans scan), enregistrement de domaine (RDAP), infrastructures OpenStreetMap, lieux Wikipédia, position du soleil et ombres, métadonnées d'image (GPS arrondi au niveau ville), estimation de foule, requêtes de recherche avancée, catastrophes naturelles (GDACS, NASA EONET), opérateur d'une IP ou d'un AS (RIPEstat), protections d'un domaine (SPF, DMARC, DNSSEC…), failles activement exploitées (CISA KEV, EPSS), météo passée (Open-Meteo) et météo spatiale (NOAA). Plus un catalogue d'outils externes ouverts dans le navigateur.
 
 ## Sources
 
@@ -34,6 +34,18 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 | SIRENE (Annuaire des entreprises) | Sociétés françaises, dirigeants (nom et fonction) | non |
 | TED | Marchés publics européens | non |
 | BOAMP | Marchés publics français, acheteurs et attributaires | non |
+| BODACC | Annonces légales des sociétés françaises (personnes physiques écartées) | non |
+| Journal officiel des associations | Associations et fondations françaises | non |
+| Wikidata | Organisations, avec LEI, SIREN, site et filiales (personnes écartées) | non |
+| ROR | Universités, laboratoires et agences du monde | non |
+| CORDIS | Projets de recherche financés par l'UE | non |
+| USAspending | Contrats fédéraux américains | non |
+| Banque mondiale | Projets de développement financés | non |
+| Federal Register | Règles et avis officiels américains | non |
+| ClinicalTrials.gov | Essais cliniques et promoteurs | non |
+| data.gouv.fr | Jeux de données publics français | non |
+| Crossref | Publications scientifiques | non |
+| NVD | Vulnérabilités (CVE) | non |
 | crt.sh | Certificats et sous-domaines | non |
 | Wayback Machine | Archives des sites | non |
 | GDELT | Actualité mondiale | non |
@@ -44,7 +56,9 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 ## IA
 
-Au choix, dans **IA et clés** : Claude (clé Anthropic), OpenRouter (une clé, de nombreux modèles), Ollama (local, hors ligne) ou aucune IA (tri par règles, pas de synthèse). Les appels partent directement de votre machine vers le fournisseur choisi.
+Au choix, dans **IA et clés** : Claude (clé Anthropic), OpenRouter (une clé, de nombreux modèles), Ollama (local, hors ligne) ou aucune IA (tri par règles, pas de synthèse). Les appels partent directement de votre machine vers le fournisseur choisi : questions, contenu de la carte et résultats lus lui sont transmis. Avec Ollama, rien de cela n'est envoyé à une IA en ligne.
+
+Les enquêtes autonomes consomment nettement plus de jetons qu'une simple question. Un grand modèle raisonne beaucoup mieux qu'un petit modèle local.
 
 ## Installation
 

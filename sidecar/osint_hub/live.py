@@ -176,3 +176,172 @@ async def wiki_near(lat: float, lon: float, radius_m: int = 2000, lang: str = "f
                        "url": f"https://{lang}.wikipedia.org/?curid={g['pageid']}"}
                       for g in r.json().get("query", {}).get("geosearch", [])],
             "source": f"Wikipédia ({lang}), CC BY-SA"}
+
+
+async def disasters(level: str = "orange") -> dict:
+    """Catastrophes naturelles en cours ou récentes, avec niveau d'alerte humanitaire (GDACS, ONU et UE)."""
+    levels = {"rouge": "Red", "orange": "Orange;Red", "toutes": "Green;Orange;Red"}.get(level, "Orange;Red")
+    async with _client(30) as c:
+        r = await c.get("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH",
+                        params={"eventlist": "EQ;TC;FL;VO;DR;WF", "alertlevel": levels})
+        r.raise_for_status()
+    kinds = {"EQ": "Séisme", "TC": "Cyclone", "FL": "Inondation", "VO": "Volcan", "DR": "Sécheresse", "WF": "Feu"}
+    items = []
+    for f in r.json().get("features", []):
+        p, xy = f["properties"], (f.get("geometry") or {}).get("coordinates") or [None, None]
+        items.append({"kind": kinds.get(p.get("eventtype"), p.get("eventtype")), "name": p.get("name"), "level": p.get("alertlevel"),
+                      "country": p.get("country"), "from": (p.get("fromdate") or "")[:10], "to": (p.get("todate") or "")[:10],
+                      "severity": (p.get("severitydata") or {}).get("severitytext"), "lat": xy[1], "lon": xy[0],
+                      "url": (p.get("url") or {}).get("report")})
+    return {"items": sorted(items, key=lambda x: x["to"], reverse=True), "source": "GDACS (Commission européenne, ONU)"}
+
+
+async def natural_events(category: str = "") -> dict:
+    """Événements naturels ouverts suivis par satellite (NASA EONET)."""
+    params = {"status": "open", "limit": 200}
+    if category in ("wildfires", "severeStorms", "volcanoes", "floods", "seaLakeIce", "dustHaze", "landslides"):
+        params["category"] = category
+    async with _client(30) as c:
+        r = await c.get("https://eonet.gsfc.nasa.gov/api/v3/events", params=params)
+        r.raise_for_status()
+    items = []
+    for e in r.json().get("events", []):
+        g = next((g for g in reversed(e.get("geometry") or []) if g.get("type") == "Point"), None)
+        items.append({"title": e["title"], "category": ", ".join(k["title"] for k in e.get("categories", [])),
+                      "date": (g or {}).get("date", "")[:16], "lat": g["coordinates"][1] if g else None,
+                      "lon": g["coordinates"][0] if g else None,
+                      "url": next((s["url"] for s in e.get("sources", []) if str(s.get("url", "")).startswith("http")), None)})
+    return {"items": items, "source": "NASA EONET"}
+
+
+async def network(target: str) -> dict:
+    """À quel réseau appartient une IP publique, ou qui exploite un numéro d'AS (RIPEstat)."""
+    t = target.strip().upper()
+    base = "https://stat.ripe.net/data"
+    async with _client(30) as c:
+        async def get(call: str, res: str) -> dict:
+            r = await c.get(f"{base}/{call}/data.json", params={"resource": res, "sourceapp": "osint-hub"})
+            r.raise_for_status()
+            return r.json().get("data") or {}
+        prefix = None
+        if t.removeprefix("AS").isdigit():
+            asns = [t.removeprefix("AS")]
+        else:
+            try:
+                ip = ipaddress.ip_address(t)
+            except ValueError:
+                raise ValueError("Indiquez une adresse IP publique ou un numéro d'AS (ex. AS3215).") from None
+            if not ip.is_global:
+                raise ValueError("Adresse privée : rien de public à consulter.")
+            info = await get("network-info", str(ip))
+            asns, prefix = [str(a) for a in info.get("asns") or []], info.get("prefix")
+        items = []
+        for a in asns[:5]:
+            o = await get("as-overview", f"AS{a}")
+            p = await get("announced-prefixes", f"AS{a}")
+            pre = [x["prefix"] for x in p.get("prefixes") or []]
+            items.append({"asn": f"AS{a}", "holder": o.get("holder"), "announced": bool(o.get("announced")), "prefix": prefix,
+                          "n_prefixes": len(pre), "examples": ", ".join(pre[:6]), "url": f"https://stat.ripe.net/AS{a}"})
+    return {"items": items, "source": "RIPEstat (RIPE NCC)"}
+
+
+async def mail_security(domain: str) -> dict:
+    """Protections publiques d'un domaine contre l'usurpation : SPF, DMARC, DNSSEC, CAA, MTA-STS (lecture DNS)."""
+    d = domain.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+    if not CrtSh.looks_like_domain(d):
+        raise ValueError("Nom de domaine invalide.")
+    async with _client() as c:
+        async def q(name: str, typ: str, code: int) -> list[str]:
+            r = await c.get("https://dns.google/resolve", params={"name": name, "type": typ})
+            r.raise_for_status()
+            return [a["data"].replace('" "', "").strip('"') for a in r.json().get("Answer", []) if a.get("type") == code]
+        mx, txt = await q(d, "MX", 15), await q(d, "TXT", 16)
+        dmarc = [x for x in await q(f"_dmarc.{d}", "TXT", 16) if x.lower().startswith("v=dmarc1")]
+        sts = [x for x in await q(f"_mta-sts.{d}", "TXT", 16) if x.lower().startswith("v=stsv1")]
+        ds, caa = await q(d, "DS", 43), await q(d, "CAA", 257)
+    spf = [x for x in txt if x.lower().startswith("v=spf1")]
+    tags = dict(p.strip().split("=", 1) for p in (dmarc[0].split(";") if dmarc else []) if "=" in p)
+    policy = tags.get("p", "").strip().lower()
+    spf_end = spf[0].split()[-1] if spf else ""
+
+    def row(check, ok, value, note):
+        return {"check": check, "state": "bon" if ok else "à renforcer", "value": value[:200], "note": note}
+    items = [
+        row("SPF", len(spf) == 1 and spf_end not in ("+all", "?all", "all"), spf[0] if spf else "absent",
+            "Plusieurs SPF : configuration invalide" if len(spf) > 1 else "Liste les serveurs autorisés à envoyer"),
+        # la politique suffit : les adresses de rapport (rua, ruf) ne sont pas affichées
+        row("DMARC", policy in ("quarantine", "reject"), f"p={policy}" if policy else "absent", "Que faire d'un message usurpé"),
+        row("DNSSEC", bool(ds), "signé" if ds else "absent", "Protège les réponses DNS contre la falsification"),
+        row("CAA", bool(caa), ", ".join(caa) or "absent", "Limite les autorités qui peuvent émettre un certificat"),
+        row("MTA-STS", bool(sts), "présent" if sts else "absent", "Impose le chiffrement entre serveurs de messagerie")]
+    return {"items": items, "domain": d, "mx": mx, "source": "Google DNS (enregistrements publics)",
+            "note": f"Messagerie : {', '.join(m.split()[-1].rstrip('.') for m in mx[:3]) or 'aucun serveur MX'}"}
+
+
+_KEV: dict = {"at": 0.0, "rows": []}
+
+
+async def _kev(c: httpx.AsyncClient) -> list[dict]:
+    import time
+    if not _KEV["rows"] or time.monotonic() - _KEV["at"] > 6 * 3600:
+        r = await c.get("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json")
+        r.raise_for_status()
+        _KEV.update(at=time.monotonic(), rows=r.json().get("vulnerabilities", []))
+    return _KEV["rows"]
+
+
+async def exploited(search: str = "") -> dict:
+    """Vulnérabilités réellement exploitées par des attaquants (catalogue KEV de la CISA) et probabilité EPSS."""
+    words = search.lower().split()
+    async with _client(40) as c:
+        rows = [v for v in await _kev(c) if all(w in f"{v['cveID']} {v['vendorProject']} {v['product']} {v['vulnerabilityName']}".lower() for w in words)]
+        rows = sorted(rows, key=lambda v: v["dateAdded"], reverse=True)
+        top, scores = rows[:80], {}
+        if top:
+            r = await c.get("https://api.first.org/data/v1/epss", params={"cve": ",".join(v["cveID"] for v in top)})
+            if r.status_code == 200:  # EPSS est un complément : son absence ne bloque pas la liste
+                scores = {x["cve"]: float(x["epss"]) for x in r.json().get("data", [])}
+    return {"items": [{"cve": v["cveID"], "vendor": v["vendorProject"], "product": v["product"], "name": v["vulnerabilityName"],
+                       "added": v["dateAdded"], "ransomware": v.get("knownRansomwareCampaignUse") == "Known",
+                       "epss": f"{scores[v['cveID']]:.0%}" if v["cveID"] in scores else None,
+                       "url": f"https://nvd.nist.gov/vuln/detail/{v['cveID']}"} for v in top],
+            "count": len(rows), "source": "CISA KEV · FIRST EPSS"}
+
+
+async def weather_past(lat: float, lon: float, date: str) -> dict:
+    """Météo heure par heure d'un jour passé : vérifier la date d'une photo ou d'une vidéo d'événement."""
+    _check_coords(lat, lon)
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("Date attendue au format AAAA-MM-JJ.") from None
+    async with _client(30) as c:
+        r = await c.get("https://archive-api.open-meteo.com/v1/archive", params={
+            "latitude": lat, "longitude": lon, "start_date": date, "end_date": date, "timezone": "UTC",
+            "hourly": "temperature_2m,cloud_cover,precipitation,snowfall,wind_speed_10m,wind_direction_10m"})
+        if r.status_code == 400:
+            raise ValueError(f"Date non disponible : {r.json().get('reason', 'hors période')}")
+        r.raise_for_status()
+    h = r.json()["hourly"]
+    return {"items": [{"time": h["time"][i][11:16], "temp": h["temperature_2m"][i], "cloud": h["cloud_cover"][i], "rain": h["precipitation"][i],
+                       "snow": h["snowfall"][i], "wind": h["wind_speed_10m"][i], "wind_dir": h["wind_direction_10m"][i]}
+                      for i in range(len(h["time"]))],
+            "source": "Open-Meteo (réanalyse ERA5, CC BY 4.0)", "note": "Valeurs modélisées sur une maille de plusieurs kilomètres, heures UTC"}
+
+
+async def space_weather() -> dict:
+    """Activité géomagnétique (indice Kp) : peut expliquer des perturbations GPS, radio ou satellite."""
+    async with _client() as c:
+        r = await c.get("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json")
+        r.raise_for_status()
+
+    def level(k: float) -> str:
+        return "calme" if k < 4 else "active" if k < 5 else f"tempête G{min(int(k) - 4, 5)}"
+    rows = [x for x in r.json() if isinstance(x, dict)]
+    return {"items": [{"time": x["time_tag"][:16], "kp": float(x["Kp"]), "level": level(float(x["Kp"]))} for x in reversed(rows)],
+            "source": "NOAA SWPC (domaine public)"}
+
+
+TOOLS = {"quakes": quakes, "fires": fires, "aircraft": aircraft, "ships": ships, "satellites": satellites, "host": host,
+         "wiki_near": wiki_near, "disasters": disasters, "natural_events": natural_events, "network": network,
+         "mail_security": mail_security, "exploited": exploited, "weather_past": weather_past, "space_weather": space_weather}

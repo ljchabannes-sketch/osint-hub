@@ -4,6 +4,7 @@ Chaque pivot passe par le garde-fou de périmètre et est inscrit au journal d'a
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
@@ -24,6 +25,13 @@ class Pivot:
     run: Callable[[Connector, dict], Awaitable[list[Item]]]
     outward: bool = True  # True : nœud → nouveau ; False : nouveau → nœud
     origin: str = "source"  # "source" : lien établi par la source ; "suggested" : correspondance à valider
+
+
+def _siren(n: dict) -> str | None:
+    if n.get("source") == "sirene":
+        return n.get("source_id")
+    m = re.search(r"\bSIREN (\d{9})\b", n.get("snippet") or "")
+    return m.group(1) if m else None
 
 
 def _is(*types: str) -> Callable[[dict], bool]:
@@ -51,6 +59,24 @@ PIVOTS: list[Pivot] = [
           _is("organization"), lambda c, n: c.by_party(n["label"].split(" (")[0], limit=15)),
     Pivot("wayback", "Historique du site (Wayback Machine)", "wayback", "archive de",
           _is("domain"), lambda c, n: c.search_live(n["label"], limit=12), outward=False),
+    Pivot("wikidata_match", "Identifier dans Wikidata (LEI, SIREN, site)", "wikidata", "correspond peut-être à",
+          lambda n: n.get("type") == "organization" and n.get("source") != "wikidata",
+          lambda c, n: c.search_live(n["label"].split(" (")[0], limit=4), origin="suggested"),
+    Pivot("wikidata_owners", "Maison mère et propriétaires (Wikidata)", "wikidata", "détenu par",
+          lambda n: n.get("source") == "wikidata" and n.get("type") == "organization",
+          lambda c, n: c.related(n["source_id"], ("P749", "P127"))),
+    Pivot("wikidata_children", "Filiales (Wikidata)", "wikidata", "filiale de",
+          lambda n: n.get("source") == "wikidata" and n.get("type") == "organization",
+          lambda c, n: c.related(n["source_id"], ("P355",)), outward=False),
+    Pivot("bodacc_notices", "Annonces légales (BODACC, par SIREN)", "bodacc", "visé par l'annonce",
+          lambda n: n.get("type") == "organization" and _siren(n) is not None,
+          lambda c, n: c.by_siren(_siren(n), limit=15)),
+    Pivot("us_contracts", "Contrats fédéraux américains (USAspending)", "usaspending", "attributaire probable de",
+          _is("organization"), lambda c, n: c.by_recipient(n["label"].split(" (")[0], limit=10), origin="suggested"),
+    Pivot("eu_projects", "Projets de recherche européens (CORDIS)", "cordis", "mentionné dans",
+          _is("organization"), lambda c, n: c.search_live(n["label"].split(" (")[0], limit=10)),
+    Pivot("cves", "Vulnérabilités publiées (NVD)", "nvd", "peut-être concerné par",
+          _is("organization"), lambda c, n: c.search_live(n["label"].split(" (")[0], limit=10), origin="suggested"),
     Pivot("gdelt_news", "Actualités (GDELT)", "gdelt", "cité dans",
           _is("organization", "domain", "topic", "contract"), lambda c, n: c.search_live(f'"{n["label"]}"', limit=15)),
 ]

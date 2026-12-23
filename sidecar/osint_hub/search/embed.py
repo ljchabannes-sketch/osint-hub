@@ -40,7 +40,10 @@ class FastEmbedder:
 
     def __init__(self, model: str = MODEL):
         from fastembed import TextEmbedding
-        self.model = TextEmbedding(model)
+
+        from ..store import default_db_path
+        # par défaut fastembed range le modèle dans /tmp, vidé à chaque redémarrage
+        self.model = TextEmbedding(model, cache_dir=str(default_db_path().parent / "models"))
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         out = []

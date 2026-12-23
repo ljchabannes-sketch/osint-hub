@@ -123,7 +123,7 @@ class Engine:
 
     async def _live(self, name: str, conn: Connector, query: str, limit: int) -> tuple[str, list[Item] | Exception]:
         try:
-            items = await asyncio.wait_for(conn.search_live(query, limit), timeout=10)
+            items = await asyncio.wait_for(conn.search_live(query, limit), timeout=18)
             conn.status.update(ok=True, last_error=None)
             return name, items
         except Exception as e:  # noqa: BLE001

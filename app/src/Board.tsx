@@ -15,6 +15,8 @@ const TYPE: Record<string, { label: string; color: string; icon: string }> = {
   contract: { label: "Marché public", color: "#b8935a", icon: "MP" },
   event: { label: "Actualité", color: "#8f7fb8", icon: "ACT" },
   sanction: { label: "Sanction", color: "#c06a5a", icon: "SAN" },
+  document: { label: "Document", color: "#7f9aa8", icon: "DOC" },
+  vulnerability: { label: "Vulnérabilité", color: "#b8606f", icon: "CVE" },
   archive: { label: "Archive web", color: "#8a7f6a", icon: "ARC" },
   topic: { label: "Sujet", color: "#8b8f96", icon: "SUJ" },
   note: { label: "Note", color: "#b7a76a", icon: "NOTE" },

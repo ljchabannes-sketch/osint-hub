@@ -9,7 +9,7 @@ const PROVIDERS: Record<string, string> = {
   none: "Aucune IA (tri par règles, pas de synthèse)",
 };
 // suggestions seulement : n'importe quel identifiant de modèle OpenRouter peut être saisi
-const OR_MODELS = ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-4o-mini", "mistralai/mistral-large", "meta-llama/llama-3.3-70b-instruct"];
+const OR_MODELS = ["openrouter/auto", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-4o-mini", "mistralai/mistral-large", "meta-llama/llama-3.3-70b-instruct"];
 
 export function AiView() {
   const [st, setSt] = useState<AiStatus | null>(null);

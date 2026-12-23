@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { rpc } from "./api";
 
-const TABS = { quakes: "Séismes", fires: "Feux (FIRMS)", aircraft: "Trafic aérien", ships: "Navires", satellites: "Satellites", host: "IP et domaine exposés", wiki: "Lieux documentés", sun: "Soleil et ombres", exif: "Métadonnées d'image", rdap: "Domaine (RDAP)", infra: "Infrastructures (OSM)", crowd: "Estimation de foule", dorks: "Recherche avancée" } as const;
+const TABS = { quakes: "Séismes", fires: "Feux (FIRMS)", aircraft: "Trafic aérien", ships: "Navires", satellites: "Satellites", host: "IP et domaine exposés", wiki: "Lieux documentés", sun: "Soleil et ombres", exif: "Métadonnées d'image", rdap: "Domaine (RDAP)", infra: "Infrastructures (OSM)", crowd: "Estimation de foule", dorks: "Recherche avancée", disasters: "Catastrophes (GDACS)", natural: "Événements naturels", network: "Réseau (IP, AS)", mail: "Protections d'un domaine", exploited: "Failles exploitées", weather: "Météo passée", space: "Météo spatiale" } as const;
 type Tab = keyof typeof TABS;
 
 function useCall<T>() {
@@ -168,6 +168,22 @@ const LIVE: Record<string, LiveSpec> = {
   host: { tool: "host", help: "DNS et ports/services déjà indexés publiquement (Shodan InternetDB). Aucun scan n'est lancé.", fields: [{ k: "target", label: "IP ou domaine", def: "" }], cols: [] },
   wiki: { tool: "wiki_near", help: "Articles Wikipédia géolocalisés autour d'un point (sites, bâtiments, institutions).", fields: [...LL, { k: "radius_m", label: "rayon m", def: "2000", num: true }],
     cols: [["title", "Article"], ["dist_m", "Distance m"]], mapKey: true },
+  disasters: { tool: "disasters", help: "Séismes, cyclones, inondations, volcans, sécheresses et feux, avec niveau d'alerte humanitaire (GDACS).", fields: [
+    { k: "level", label: "alerte", def: "orange", options: { rouge: "rouge", orange: "orange et rouge", toutes: "toutes" } }],
+    cols: [["kind", "Type"], ["name", "Événement"], ["level", "Alerte"], ["severity", "Gravité"], ["from", "Début"], ["to", "Fin"]], mapKey: true },
+  natural: { tool: "natural_events", help: "Événements naturels en cours suivis par satellite (NASA EONET).", fields: [
+    { k: "category", label: "type", def: "", options: { "": "tous", wildfires: "feux", severeStorms: "tempêtes", volcanoes: "volcans", floods: "inondations", seaLakeIce: "glaces", dustHaze: "poussières", landslides: "glissements" } }],
+    cols: [["title", "Événement"], ["category", "Type"], ["date", "Dernière position"]], mapKey: true },
+  network: { tool: "network", help: "Opérateur d'une adresse IP publique, ou plages annoncées par un numéro d'AS (RIPEstat).", fields: [{ k: "target", label: "IP ou AS (ex. AS3215)", def: "" }],
+    cols: [["asn", "AS"], ["holder", "Opérateur"], ["prefix", "Plage de l'IP"], ["n_prefixes", "Plages annoncées"], ["examples", "Exemples"]] },
+  mail: { tool: "mail_security", help: "Protections publiques contre l'usurpation : SPF, DMARC, DNSSEC, CAA, MTA-STS. Simple lecture DNS.", fields: [{ k: "domain", label: "domaine", def: "" }],
+    cols: [["check", "Protection"], ["state", "État"], ["value", "Valeur"], ["note", "Rôle"]] },
+  exploited: { tool: "exploited", help: "Vulnérabilités réellement exploitées (catalogue KEV de la CISA) et probabilité d'exploitation à 30 jours (EPSS).", fields: [{ k: "search", label: "éditeur, produit ou CVE", def: "" }],
+    cols: [["cve", "CVE"], ["vendor", "Éditeur"], ["product", "Produit"], ["name", "Faille"], ["added", "Ajoutée"], ["epss", "EPSS"], ["ransomware", "Rançongiciel"]] },
+  weather: { tool: "weather_past", help: "Météo heure par heure d'un jour passé : utile pour vérifier la date d'une photo ou d'une vidéo d'événement.", fields: [...LL, { k: "date", label: "date (AAAA-MM-JJ)", def: "2024-05-01" }],
+    cols: [["time", "UTC"], ["temp", "°C"], ["cloud", "Nuages %"], ["rain", "Pluie mm"], ["snow", "Neige cm"], ["wind", "Vent km/h"], ["wind_dir", "Direction °"]] },
+  space: { tool: "space_weather", help: "Indice géomagnétique Kp (NOAA) : une tempête peut perturber GPS, radio et satellites.", fields: [],
+    cols: [["time", "UTC"], ["kp", "Kp"], ["level", "Niveau"]] },
 };
 
 type Row = Record<string, unknown> & { url?: string; lat?: number; lon?: number };

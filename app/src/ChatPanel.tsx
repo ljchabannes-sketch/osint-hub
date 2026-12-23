@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { activeCase, caseChanged, cases, chatApi, ChatMsg, ChatOut, ChatSuggestion, links, watch } from "./api";
+import { listen } from "@tauri-apps/api/event";
+import { activeCase, caseChanged, cases, chatApi, ChatMsg, ChatOut, ChatStep, ChatSuggestion, links, watch } from "./api";
 import { ExploreRequest } from "./Board";
+
+const TOOL: Record<string, string> = {
+  search: "Recherche", expand: "Registres liés", read_page: "Lecture de page", domain: "Analyse de domaine",
+  exploited: "Failles exploitées", links: "Indices communs", memory: "Mémoire",
+};
+function Step({ s }: { s: ChatStep }) {
+  const end = s.refused ? "refusé" : s.error ? "indisponible" : `${s.count} résultat(s)`;
+  return <div className="step" title={s.error ?? s.purpose}>{TOOL[s.tool] ?? s.tool}{s.query ? ` : ${s.query}` : ""} · {end}{s.purpose ? <div className="muted">{s.purpose}</div> : null}</div>;
+}
 
 type Turn = ChatMsg & { out?: ChatOut };
 
@@ -9,13 +19,20 @@ export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreReques
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Record<string, string>>({});
+  const [live, setLive] = useState<ChatStep[]>([]);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { sessionStorage.setItem("chat", JSON.stringify(turns.slice(-40))); end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, busy]);
+
+  useEffect(() => {
+    let off: (() => void) | undefined, gone = false;
+    listen<{ steps: ChatStep[] }>("chat:progress", ({ payload }) => setLive(payload.steps)).then((f) => { if (gone) f(); else off = f; }).catch(() => {});
+    return () => { gone = true; off?.(); };
+  }, []);
 
   async function send(q = text) {
     if (!q.trim() || busy) return;
     const next: Turn[] = [...turns, { role: "user", content: q.trim() }];
-    setTurns(next); setText(""); setBusy(true);
+    setTurns(next); setText(""); setLive([]); setBusy(true);
     try {
       const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), activeCase.get());
       setTurns([...next, { role: "assistant", content: out.reply, out }]);
@@ -46,17 +63,17 @@ export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreReques
       <div className="chat-body">
         {turns.length === 0 && (
           <div className="muted small">
-            Posez une question sur votre enquête. L'assistant peut chercher seul dans les sources ouvertes ; il vous
+            Posez une question sur votre enquête. L'assistant enquête seul : recherches, registres, pages publiques, recoupements. Il vous
             propose ensuite des actions (ajouter à la carte, explorer, surveiller) que vous validez d'un clic.
             <div className="chips" style={{ marginTop: 8 }}>
-              {["Résume la carte ouverte", "Quels liens restent à vérifier ?", "Que manque-t-il pour conclure ?"].map((e) =>
+              {["Enquête à fond sur la carte ouverte", "Trouve les liens les plus discrets", "Quels liens restent à vérifier ?", "Que manque-t-il pour conclure ?"].map((e) =>
                 <button key={e} className="chip" onClick={() => send(e)}>{e}</button>)}
             </div>
           </div>
         )}
         {turns.map((t, k) => (
           <div key={k} className={`msg ${t.role}`}>
-            {t.out?.steps.map((s, j) => <div key={j} className="step">{s.tool === "search" ? "Recherche" : "Mémoire"} : {s.query} · {s.refused ? "refusé" : `${s.count} résultat(s)`}</div>)}
+            {t.out?.steps.map((s, j) => <Step key={j} s={s} />)}
             <div className="md">{t.content}</div>
             {t.out?.suggestions.map((s, j) => {
               const key = `${k}-${j}`;
@@ -65,7 +82,7 @@ export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreReques
             {t.out?.provider && <div className="muted small">{t.out.provider}</div>}
           </div>
         ))}
-        {busy && <div className="msg assistant muted">Réflexion et recherche…</div>}
+        {busy && <div className="msg assistant">{live.map((s, j) => <Step key={j} s={s} />)}<div className="muted">L'assistant enquête, cela peut prendre quelques minutes…</div></div>}
         <div ref={end} />
       </div>
       <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>

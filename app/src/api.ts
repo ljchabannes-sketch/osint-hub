@@ -119,7 +119,8 @@ export const watch = {
 };
 export type ChatMsg = { role: "user" | "assistant"; content: string };
 export type ChatSuggestion = { type: "explore" | "add_to_map" | "find_links" | "watch"; label: string; query: string; ref: string; item?: Item };
-export type ChatOut = { reply: string; steps: { tool: string; query: string; count: number; refused?: boolean }[]; suggestions: ChatSuggestion[]; provider: string | null; results: Item[] };
+export type ChatStep = { tool: string; query: string; count: number; purpose?: string; refused?: boolean; error?: string };
+export type ChatOut = { reply: string; steps: ChatStep[]; suggestions: ChatSuggestion[]; provider: string | null; results: Item[] };
 export const chatApi = { send: (messages: ChatMsg[], case_id?: string | null) => rpc<ChatOut>("chat", { messages, case_id }) };
 /** Signale aux vues qu'un dossier a été modifié ailleurs (chat, surveillance). */
 export const caseChanged = (id: string) => window.dispatchEvent(new CustomEvent("case-changed", { detail: id }));

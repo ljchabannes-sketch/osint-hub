@@ -5,6 +5,9 @@ Niveaux suivants : chaque nœud retenu « à explorer » lance ses pivots (maiso
 sous-domaines, sanctions…) ; les nouveaux nœuds sont triés (par l'IA si disponible, sinon par règles) et
 les plus pertinents sont explorés à leur tour, dans la limite de la profondeur et du nombre de nœuds.
 
+Avec une IA, l'enquête continue ensuite en boucle : elle pose des hypothèses et choisit elle-même les recherches
+suivantes, jusqu'à ce qu'elles n'apportent plus rien ou que le budget soit atteint.
+
 Garde-fous : la question et chaque nœud passent par le garde-fou de périmètre ; aucune entité de type
 personne n'est explorée ; tout est journalisé ; budget borné (profondeur, nœuds, résultats par pivot).
 """
@@ -23,7 +26,7 @@ from .search import Engine
 
 # pivots utilisés automatiquement (GDELT, limité à 1 requête / 5 s, reste disponible à la main)
 AUTO_PIVOTS = {"gleif_parents", "gleif_children", "gleif_match", "crt_subdomains", "ted_contracts", "sanctions",
-               "sirene_match", "boamp_contracts"}
+               "sirene_match", "boamp_contracts", "wikidata_match", "wikidata_owners", "wikidata_children", "bodacc_notices"}
 EXPANDABLE = {"organization", "domain"}
 
 Progress = Callable[[dict], Awaitable[None]]
@@ -51,7 +54,7 @@ def _rule_triage(nodes: list[dict], max_expand: int) -> dict[str, tuple[bool, bo
 
 async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, max_nodes: int = 60,
                   per_pivot: int = 6, use_ai: bool = True, progress: Progress = _nop,
-                  read_web: bool = True) -> dict:
+                  read_web: bool = True, rounds: int = 3) -> dict:
     verdict = check_query(question)
     if not verdict.allowed:
         engine.store.audit("explore", question, [], 0, "refused")
@@ -123,8 +126,9 @@ async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, m
     cases.save(case["id"], list(nodes.values()), list(edges.values()))
 
     # --- niveaux suivants : pivots ---
+    pivot_cap = int(max_nodes * 0.75) if provider and rounds else max_nodes  # garde de la place pour les pistes de l'IA
     for level in range(1, depth + 1):
-        if not frontier or len(nodes) >= max_nodes:
+        if not frontier or len(nodes) >= pivot_cap:
             break
         jobs = []
         for n in frontier:
@@ -157,7 +161,7 @@ async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, m
                     cands.append(nn)
                 cand_edges.setdefault(nn["id"], []).append(ee)
 
-        room = max_nodes - len(nodes)
+        room = pivot_cap - len(nodes)
         decisions = await decide(cands, max_expand=6)
         frontier, added_n, added_e = [], [], []
         for nn in cands:
@@ -173,6 +177,45 @@ async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, m
             if exp and nn["type"] in EXPANDABLE:
                 frontier.append(nn)
         await emit(f"Niveau {level} : {len(added_n)} nouvelles entités retenues sur {len(cands)} trouvées.", added_n, added_e)
+        cases.save(case["id"], list(nodes.values()), list(edges.values()))
+
+    # --- enquête autonome : hypothèses, puis recherches choisies par l'IA ---
+    hypotheses: list[dict] = []
+    asked = [question]
+    for turn in range(1, rounds + 1 if provider else 1):
+        if len(nodes) >= max_nodes or len(nodes) < 2:
+            break
+        try:
+            plan = await ai.plan_next(provider, question, [n for n in nodes.values() if n is not root], list(edges.values()), asked)
+        except Exception as e:  # noqa: BLE001
+            await emit(f"Raisonnement de l'IA indisponible : {e}")
+            break
+        hypotheses = plan["hypotheses"] or hypotheses
+        if not plan["queries"]:
+            break
+        await emit(f"Piste {turn} : " + " ; ".join(f"« {q['query']} »" + (f" ({q['why']})" if q["why"] else "") for q in plan["queries"]))
+        asked += [q["query"] for q in plan["queries"]]
+        found_ = await asyncio.gather(*(engine.search(q["query"], limit=8) for q in plan["queries"]), return_exceptions=True)
+        cands, why = [], {}
+        for q, r in zip(plan["queries"], found_):
+            for it in [] if isinstance(r, BaseException) or r.refused else r.items:
+                if it.uid not in nodes and it.uid not in why:
+                    why[it.uid] = q
+                    cands.append(node_from_item(it))
+        decisions = await decide(cands, max_expand=0)
+        added_n, added_e = [], []
+        for nn in cands:
+            if not decisions.get(nn["id"], (False, False))[0] or len(nodes) >= max_nodes:
+                continue
+            ang = 2 * math.pi * len(added_n) / 12
+            nn["x"], nn["y"] = (700 + 160 * turn) * math.cos(ang), (700 + 160 * turn) * math.sin(ang)
+            nodes[nn["id"]] = nn
+            e = {"id": f"{root['id']}->{nn['id']}", "source": root["id"], "target": nn["id"], "label": f"piste : {why[nn['id']]['query']}"[:60],
+                 "origin": "source", "evidence_url": nn["url"], "note": why[nn["id"]]["why"]}
+            edges[e["id"]] = e
+            added_n.append(nn)
+            added_e.append(e)
+        await emit(f"Piste {turn} : {len(added_n)} nouvelles entités retenues sur {len(cands)}.", added_n, added_e)
         cases.save(case["id"], list(nodes.values()), list(edges.values()))
 
     # découverte de liens entre entités de sources différentes
@@ -215,7 +258,8 @@ async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, m
             summary = await ai.synthesize(provider, question, [n for n in nodes.values() if n is not root],
                                           list(edges.values()),
                                           previous={"date": diff["previous_date"], "summary": previous["case"].get("summary"),
-                                                    "new": diff["new"], "gone": diff["gone"]} if diff else None)
+                                                    "new": diff["new"], "gone": diff["gone"]} if diff else None,
+                                          hypotheses=hypotheses)
         except Exception as e:  # noqa: BLE001
             summary = f"*Synthèse indisponible : {e}*"
     saved = cases.save(case["id"], list(nodes.values()), list(edges.values()), summary=summary, diff=diff)

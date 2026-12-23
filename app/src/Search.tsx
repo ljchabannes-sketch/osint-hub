@@ -7,6 +7,7 @@ type Partial = { stream_id: string; source: string; items: Item[]; error: string
 
 const TYPES: Record<string, string> = {
   organization: "Organisations", domain: "Domaines", contract: "Marchés publics", event: "Actualités", sanction: "Sanctions", archive: "Archives web",
+  document: "Documents", vulnerability: "Vulnérabilités", topic: "Sujets",
 };
 const REL: Record<string, string> = { official: "Officiel", community: "Communautaire", unverified: "Non vérifié" };
 const PERIODS: Record<string, number | null> = { "Toutes dates": null, "7 jours": 7, "30 jours": 30, "1 an": 365, "5 ans": 1825 };

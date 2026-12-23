@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS cases (
 TYPE_LABELS = {
     "organization": "Organisations", "domain": "Domaines", "contract": "Marchés publics",
     "event": "Actualités", "sanction": "Sanctions", "document": "Documents", "topic": "Sujets", "archive": "Archives web",
-    "note": "Notes",
+    "note": "Notes", "vulnerability": "Vulnérabilités",
 }
 
 

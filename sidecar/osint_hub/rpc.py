@@ -133,8 +133,7 @@ class Api:
     # --- situation en temps réel ---
     async def live(self, tool: str, **params):
         from . import live
-        fn = {"quakes": live.quakes, "fires": live.fires, "aircraft": live.aircraft, "ships": live.ships,
-              "satellites": live.satellites, "host": live.host, "wiki_near": live.wiki_near}.get(tool)
+        fn = live.TOOLS.get(tool)
         if not fn:
             raise ValueError(f"outil inconnu : {tool}")
         out = await fn(**params)

@@ -12,7 +12,7 @@ FORBIDDEN_PURPOSES = {
 _PATTERNS = [
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "une adresse e-mail",
      "Cherchez plutôt le domaine de l'organisation (certificats, RDAP)."),
-    (re.compile(r"(?<!\d)(?:\+?\d[\d .-]{8,}\d)(?!\d)"), "un numéro de téléphone",
+    (re.compile(r"(?<!\d)(?<!CVE-)(?:\+?\d[\d .-]{8,}\d)(?!\d)", re.I), "un numéro de téléphone",
      "Cherchez plutôt l'organisation qui publie ce numéro."),
     (re.compile(r"\b(fuite|leak|breach|dump|combolist|mot de passe|password)s?\b", re.I),
      "des données issues de fuites", "Consultez les avis publics de l'organisation ou les CVE."),

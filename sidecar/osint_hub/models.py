@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from typing import Literal
 
 Reliability = Literal["official", "community", "unverified"]
-EntityType = Literal["organization", "domain", "contract", "event", "document", "sanction", "topic", "archive"]
+EntityType = Literal["organization", "domain", "contract", "event", "document", "sanction", "topic", "archive",
+                     "vulnerability"]
 
 
 def now_iso() -> str:
