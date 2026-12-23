@@ -1,11 +1,14 @@
 import {
   addEdge, Background, Controls, Edge, Handle, MarkerType, MiniMap, Node, NodeProps, Position, ReactFlow,
-  ReactFlowProvider, useEdgesState, useNodesState, Connection,
+  ReactFlowProvider, useEdgesState, useNodesState, useReactFlow, Connection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { activeCase, links, CaseDiff, CaseSummary, cases, explore, ExploreProgress, GEdge, GNode } from "./api";
+import { activeCase, cancelJob, links, CaseDiff, CaseSummary, cases, explore, ExploreProgress, GEdge, GNode } from "./api";
+
+import { tidy } from "./layout";
+import { RichText } from "./RichText";
 
 export type ExploreRequest = { question: string; depth: number; maxNodes: number };
 
@@ -53,11 +56,12 @@ const fromFlow = (nodes: Node<NData>[], edges: Edge[]) => ({
   edges: edges.map((e) => ({ ...(e.data as unknown as GEdge), label: String(e.label ?? "") })),
 });
 
-export function BoardView(props: { request: ExploreRequest | null; onConsumed: () => void }) {
+type Focus = { id: string } | null;
+export function BoardView(props: { request: ExploreRequest | null; onConsumed: () => void; focus: Focus }) {
   return <ReactFlowProvider><Board {...props} /></ReactFlowProvider>;
 }
 
-function Board({ request, onConsumed }: { request: ExploreRequest | null; onConsumed: () => void }) {
+function Board({ request, onConsumed, focus }: { request: ExploreRequest | null; onConsumed: () => void; focus: Focus }) {
   const [summary, setSummary] = useState<string | null>(null);
   const [diff, setDiff] = useState<CaseDiff | null>(null);
   const [showSummary, setShowSummary] = useState(true);
@@ -74,16 +78,56 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
   const [menu, setMenu] = useState<{ x: number; y: number; node: GNode; pivots: { id: string; label: string }[] } | null>(null);
   const [msg, setMsg] = useState("");
   const loaded = useRef(false);
+  const flow = useReactFlow();
+  const [panel, setPanel] = useState<"review" | "time" | null>(null);
+  const [find, setFind] = useState("");
+  const [off, setOff] = useState<string[]>([]); // types masqués
+  const [job, setJob] = useState("");
+  const [showCases, setShowCases] = useState(() => window.innerWidth >= 1200);
+
+  // --- sauvegarde et annulation ---
+  type Graph = ReturnType<typeof fromFlow>;
+  const dirty = useRef<{ id: string; g: Graph; name: string } | null>(null);
+  const saved = useRef("");                 // dernier état enregistré (JSON)
+  const past = useRef<string[]>([]);        // états précédents, pour Ctrl+Z
+  const [canUndo, setCanUndo] = useState(false);
+  const flush = async (undoing = false) => {
+    const d = dirty.current;
+    dirty.current = null;
+    if (!d) return;
+    const now = JSON.stringify({ ...d.g, name: d.name });
+    if (now === saved.current) return;
+    if (saved.current && !undoing) { past.current = [...past.current.slice(-49), saved.current]; setCanUndo(true); }
+    saved.current = now;
+    await cases.save(d.id, d.g.nodes, d.g.edges, d.name);
+  };
+  useEffect(() => () => { flush(); }, []); // en quittant la page, rien n'est perdu
+  async function undo() {
+    await flush();
+    const prev = past.current.pop();
+    setCanUndo(past.current.length > 0);
+    if (!prev || !caseId) return;
+    const g = JSON.parse(prev) as Graph & { name: string };
+    loaded.current = false;
+    setNodes(g.nodes.map(toFlowNode)); setEdges(g.edges.map(toFlowEdge)); setName(g.name); setSelNode(null); setSelEdge(null);
+    dirty.current = { id: caseId, g, name: g.name };
+    await flush(true);
+    setTimeout(() => (loaded.current = true), 0);
+    refreshList();
+  }
 
   const refreshList = () => cases.list().then(setList);
 
-  async function open(id: string) {
+  async function open(id: string, keep = true) {
+    if (keep) await flush(); else dirty.current = null; // le moteur vient de modifier ce dossier : sa version fait foi
     loaded.current = false;
     const c = await cases.get(id);
     activeCase.set(id);
     setCaseId(id); setName(c.name);
     setNodes(c.nodes.map(toFlowNode)); setEdges(c.edges.map(toFlowEdge)); setSummary(c.summary ?? null); setDiff(c.diff ?? null);
     setSelNode(null); setSelEdge(null);
+    if (id !== caseId) { past.current = []; setCanUndo(false); }
+    saved.current = JSON.stringify({ ...fromFlow(c.nodes.map(toFlowNode), c.edges.map(toFlowEdge)), name: c.name });
     setTimeout(() => (loaded.current = true), 0);
   }
 
@@ -95,15 +139,18 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
 
   /** Exploration automatique : la carte se remplit au fil des événements du moteur. */
   async function runExplore(r: ExploreRequest) {
+    await flush();
     loaded.current = false; // pas de sauvegarde côté interface pendant que le moteur écrit le dossier
     setExploring(true); setLog([`Exploration de « ${r.question} »…`]); setSummary(null);
     setNodes([]); setEdges([]); setSelNode(null); setSelEdge(null); setName(`Exploration : ${r.question}`);
     const stream_id = crypto.randomUUID();
+    let current = "";
+    setJob(stream_id);
     let unlisten = () => {};
     try {
       unlisten = await listen<ExploreProgress>("explore:progress", ({ payload: p }) => {
         if (p.stream_id !== stream_id) return;
-        setCaseId(p.case_id);
+        current = p.case_id; setCaseId(p.case_id);
         setLog((l) => [...l, p.message]);
         if (p.nodes.length) setNodes((ns) => { const have = new Set(ns.map((n) => n.id)); return [...ns, ...p.nodes.filter((n) => !have.has(n.id)).map(toFlowNode)]; });
         if (p.edges.length) setEdges((es) => { const have = new Set(es.map((e) => e.id)); return [...es, ...p.edges.filter((e) => !have.has(e.id)).map(toFlowEdge)]; });
@@ -111,22 +158,21 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
     } catch { /* sans événements : on aura le résultat final */ }
     try {
       const out = await explore.run(r.question, stream_id, r.depth, r.maxNodes);
+      if (out.cancelled) { if (current) await open(current); setLog((l) => [...l, "Exploration arrêtée. Les étapes déjà terminées sont conservées."]); return; }
       if (out.refused) { setLog((l) => [...l, `Hors périmètre : ${out.refused!.reason} Alternative : ${out.refused!.alternative}`]); return; }
       if (out.case) { await open(out.case.id); setShowSummary(true); }
     } catch (e) {
       setLog((l) => [...l, `Erreur : ${e}`]);
     } finally {
-      unlisten(); setExploring(false); refreshList();
+      unlisten(); setExploring(false); setJob(""); refreshList();
     }
   }
 
   // sauvegarde automatique, différée
   useEffect(() => {
     if (!caseId || !loaded.current) return;
-    const t = setTimeout(() => {
-      const g = fromFlow(nodes, edges);
-      cases.save(caseId, g.nodes, g.edges, name).then(refreshList);
-    }, 600);
+    dirty.current = { id: caseId, g: fromFlow(nodes, edges), name };
+    const t = setTimeout(() => { flush().then(refreshList).catch((x) => flash(`Sauvegarde impossible : ${x}`)); }, 600);
     return () => clearTimeout(t);
   }, [nodes, edges, name, caseId]);
 
@@ -134,6 +180,7 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
   const [linking, setLinking] = useState(false);
   async function findLinks() {
     if (!caseId) return;
+    await flush();
     setLinking(true); flash("Recherche de liens : lecture des pages publiques des entités (robots.txt respecté)…");
     try {
       const r = await links.find(caseId);
@@ -142,10 +189,18 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
     } catch (x) { flash(String(x)); } finally { setLinking(false); }
   }
   useEffect(() => {
-    const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id === caseId) open(id); };
+    const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id === caseId) open(id, false); };
     window.addEventListener("case-changed", h);
     return () => window.removeEventListener("case-changed", h);
   }, [caseId]);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !(e.target as HTMLElement).closest("input, textarea")) { e.preventDefault(); undo(); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
 
   const onConnect = useCallback((c: Connection) => {
     const label = prompt("Nature du lien (ex. filiale de, attributaire de, héberge)", "lié à");
@@ -202,19 +257,46 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
 
   async function removeCase() {
     if (!caseId || !confirm(`Supprimer définitivement le dossier « ${name} » ?`)) return;
+    dirty.current = null; loaded.current = false;
     await cases.remove(caseId);
     localStorage.removeItem("activeCase");
     activeCase.ensure().then(open).then(refreshList);
   }
 
-  async function exportMd() {
+  async function exportAs(fmt: "html" | "md" | "json") {
     if (!caseId) return;
-    const md = await cases.markdown(caseId);
-    await navigator.clipboard.writeText(md);
-    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
-    Object.assign(document.createElement("a"), { href: url, download: `${name || "dossier"}.md` }).click();
-    flash("Rapport Markdown copié dans le presse-papiers.");
+    try { await flush(); flash(`Enregistré : ${await cases.exportFile(caseId, fmt)}`); } catch (x) { flash(String(x)); }
   }
+  async function importFile(f: File | undefined) {
+    if (!f) return;
+    try { const c = await cases.importJson(await f.text()); await open(c.id); refreshList(); flash(`Dossier importé : ${c.nodes.length} entités.`); } catch (x) { flash(`Import impossible : ${x}`); }
+  }
+
+  // --- se repérer dans la carte ---
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = useMemo(() => new Set(words.length ? nodes.filter((n) => words.every((w) => `${n.data.label} ${n.data.snippet} ${n.data.note}`.toLowerCase().includes(w))).map((n) => n.id) : []), [find, nodes]);
+  const view = useMemo(() => nodes.map((n) => ({ ...n, hidden: off.includes(n.data.type), className: words.length && !hits.has(n.id) ? "dim" : "" })), [nodes, off, hits, find]);
+  const typesHere = useMemo(() => Object.entries(nodes.reduce<Record<string, number>>((m, n) => ({ ...m, [n.data.type]: (m[n.data.type] ?? 0) + 1 }), {})), [nodes]);
+  const toCheck = edges.filter((e) => (e.data as unknown as GEdge).origin === "suggested");
+  const dated = useMemo(() => nodes.filter((n) => n.data.date).sort((a, b) => b.data.date!.localeCompare(a.data.date!)), [nodes]);
+  const labelOf = (id: string) => nodes.find((n) => n.id === id)?.data.label ?? id;
+  function show(ids: string[]) { flow.fitView({ nodes: ids.map((id) => ({ id })), duration: 400, maxZoom: 1.2, padding: 0.4 }); }
+  function goNode(id: string) { setOff([]); setSelNode(id); setSelEdge(null); show([id]); }
+  function goEdge(e: Edge) { setOff([]); setSelEdge(e.id); setSelNode(null); show([e.source, e.target]); }
+  function accept(id: string) { setEdges((es) => es.map((e) => (e.id === id ? toFlowEdge({ ...(e.data as unknown as GEdge), label: String(e.label ?? ""), origin: "manual" }) : e))); }
+  function reject(id: string) { setEdges((es) => es.filter((e) => e.id !== id)); if (selEdge === id) setSelEdge(null); }
+  function arrange() {
+    const g = fromFlow(nodes, edges), at = tidy(g.nodes, g.edges);
+    setNodes((ns) => ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+    setTimeout(() => flow.fitView({ duration: 400 }), 50);
+  }
+  // entité citée par l'assistant : on la montre dès que la carte est chargée
+  const shown = useRef<Focus>(null);
+  useEffect(() => {
+    if (!focus || shown.current === focus || !nodes.some((n) => n.id === focus.id)) return;
+    shown.current = focus;
+    setTimeout(() => goNode(focus.id), 150);
+  }, [focus, nodes]);
 
   const node = nodes.find((n) => n.id === selNode)?.data;
   const edge = edges.find((e) => e.id === selEdge);
@@ -224,17 +306,20 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
 
   return (
     <div className="board">
-      <aside className="cases">
+      {showCases && <aside className="cases">
         <button className="primary" onClick={newCase}>+ Dossier</button>
         {list.map((c) => (
           <button key={c.id} className={`case ${c.id === caseId ? "on" : ""}`} onClick={() => open(c.id)}>
             <span>{c.name}</span><small>{c.nodes} entités · {c.edges} liens</small>
           </button>
         ))}
-      </aside>
+        <span className="spacer" />
+        <label className="import">Importer un dossier…<input type="file" accept=".json,application/json" onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ""; }} /></label>
+      </aside>}
 
       <div className="canvas">
         <div className="btoolbar">
+          <button aria-pressed={showCases} onClick={() => setShowCases(!showCases)}>Dossiers</button>
           <input className="title" value={name} onChange={(e) => setName(e.target.value)} />
           <span className="muted">Ajouter :</span>
           {["organization", "domain", "topic", "note"].map((t) => (
@@ -244,14 +329,53 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
           <span className="muted" title="Fournisseur utilisé pour le tri des pistes et la synthèse">IA : {aiName ?? "aucune"}</span>
           {summary && <button onClick={() => setShowSummary(!showSummary)}>Synthèse</button>}
           <button disabled={linking || !caseId} onClick={findLinks} title="Compare les entités entre sources et lit leurs pages web publiques">{linking ? "Liens…" : "Trouver des liens"}</button>
-          <button onClick={exportMd}>Exporter (Markdown)</button>
+          <button disabled={!canUndo} onClick={undo} title="Annuler la dernière modification (Ctrl+Z)">Annuler</button>
+          <button disabled={nodes.length < 2} onClick={arrange} title="Range les entités en cercles autour de la plus reliée">Ranger</button>
+          <select aria-label="Exporter le dossier" value="" onChange={(e) => exportAs(e.target.value as "html" | "md" | "json")}>
+            <option value="" disabled>Exporter…</option>
+            <option value="html">Rapport à lire ou imprimer (HTML)</option>
+            <option value="md">Texte (Markdown)</option>
+            <option value="json">Dossier complet, réimportable (JSON)</option>
+          </select>
           <button onClick={removeCase}>Supprimer</button>
         </div>
+        {nodes.length > 0 && (
+          <div className="btoolbar sub">
+            <button aria-pressed={panel === "time"} disabled={!dated.length} onClick={() => setPanel(panel === "time" ? null : "time")}>Chronologie</button>
+            <button aria-pressed={panel === "review"} disabled={!toCheck.length && panel !== "review"} onClick={() => setPanel(panel === "review" ? null : "review")}>À vérifier · {toCheck.length}</button>
+            <input aria-label="Trouver une entité" placeholder="Trouver dans la carte…" value={find} onChange={(e) => setFind(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && hits.size) { setOff([]); show([...hits]); } }} />
+            {words.length > 0 && <span className="muted">{hits.size} trouvée(s)</span>}
+            {typesHere.map(([t, n]) => (
+              <button key={t} className={`chip ${off.includes(t) ? "" : "on"}`} aria-pressed={!off.includes(t)} title="Afficher ou masquer ce type"
+                onClick={() => setOff(off.includes(t) ? off.filter((x) => x !== t) : [...off, t])}>{TYPE[t]?.label ?? t} · {n}</button>
+            ))}
+          </div>
+        )}
+        <div className="stage">
+        {panel && (
+          <div className="sidepanel">
+            <div className="summary-head"><b>{panel === "review" ? `Liens à vérifier (${toCheck.length})` : "Chronologie"}</b><button className="link" onClick={() => setPanel(null)}>Fermer</button></div>
+            {panel === "review" && toCheck.map((e) => (
+              <div key={e.id} className="check">
+                <button className="link" onClick={() => goEdge(e)}>{labelOf(e.source)} → {labelOf(e.target)}</button>
+                <div>{String(e.label ?? "")}</div>
+                {(e.data as unknown as GEdge).note && <div className="muted">{(e.data as unknown as GEdge).note}</div>}
+                <div className="row"><button onClick={() => accept(e.id)}>Valider</button><button className="danger" onClick={() => reject(e.id)}>Rejeter</button></div>
+              </div>
+            ))}
+            {panel === "review" && toCheck.length === 0 && <p className="muted">Tout est vérifié.</p>}
+            {panel === "time" && dated.map((n) => (
+              <button key={n.id} className="when" onClick={() => goNode(n.id)}><time>{n.data.date!.slice(0, 10)}</time><span>{n.data.label}<small>{TYPE[n.data.type]?.label ?? n.data.type}</small></span></button>
+            ))}
+          </div>
+        )}
         {msg && <div className="toast">{msg}</div>}
         {(exploring || (log.length > 0 && !summary)) && (
           <div className="explog">
             <b>{exploring ? "Exploration en cours…" : "Exploration"}</b> <span className="muted">{nodes.length} entités · {edges.length} liens</span>
             {log.slice(-6).map((l, k) => <div key={k}>{l}</div>)}
+            {job && <button onClick={() => cancelJob(job)}>Arrêter l'exploration</button>}
           </div>
         )}
         {summary && showSummary && (
@@ -266,7 +390,7 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
                 <button className="link" onClick={() => open(diff.previous_case_id)}>Ouvrir la carte du {diff.previous_date}</button>
               </div>
             )}
-            <div className="md">{summary}</div>
+            <RichText text={summary} />
           </div>
         )}
         {nodes.length === 0 && !exploring && (
@@ -276,7 +400,7 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
           </div>
         )}
         <ReactFlow
-          nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView
+          nodes={view} edges={edges} nodeTypes={nodeTypes} fitView
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
           onNodeClick={(_, n) => { setSelNode(n.id); setSelEdge(null); setMenu(null); }}
           onEdgeClick={(_, e) => { setSelEdge(e.id); setSelNode(null); setMenu(null); }}
@@ -288,15 +412,6 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
           <Controls />
           <MiniMap pannable zoomable nodeColor={(n) => TYPE[(n.data as NData).type]?.color ?? "#888"} />
         </ReactFlow>
-
-        {menu && (
-          <div className="ctx" style={{ left: menu.x, top: menu.y }}>
-            <div className="ctx-title">Pivoter depuis « {menu.node.label} »</div>
-            {menu.pivots.length === 0 && <div className="muted">Aucun pivot pour ce type.</div>}
-            {menu.pivots.map((p) => <button key={p.id} onClick={() => runPivot(menu.node, p.id, p.label)}>{p.label}</button>)}
-          </div>
-        )}
-      </div>
 
       {(node || edge) && (
         <aside className="inspector">
@@ -323,7 +438,7 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
               <label>Nature<input value={String(edge.label ?? "")} onChange={(e) => patchEdge({ label: e.target.value })} /></label>
               <p className="muted">{ORIGIN[(edge.data as unknown as GEdge).origin] ?? ""}</p>
               {(edge.data as unknown as GEdge).origin === "suggested" && (
-                <button onClick={() => { patchEdge({ origin: "manual" }); setEdges((es) => es.map((e) => (e.id === selEdge ? { ...e, style: { stroke: "#b7a76a" } } : e))); }}>
+                <button onClick={() => accept(edge.id)}>
                   Valider la correspondance
                 </button>
               )}
@@ -334,6 +449,17 @@ function Board({ request, onConsumed }: { request: ExploreRequest | null; onCons
           )}
         </aside>
       )}
+        </div>
+
+        {menu && (
+          <div className="ctx" style={{ left: menu.x, top: menu.y }}>
+            <div className="ctx-title">Pivoter depuis « {menu.node.label} »</div>
+            {menu.pivots.length === 0 && <div className="muted">Aucun pivot pour ce type.</div>}
+            {menu.pivots.map((p) => <button key={p.id} onClick={() => runPivot(menu.node, p.id, p.label)}>{p.label}</button>)}
+          </div>
+        )}
+      </div>
+
     </div>
   );
 }

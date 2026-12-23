@@ -25,11 +25,28 @@ class Api:
         self.store = store or Store()
         self.engine = Engine(self.store, connectors or registry(), embedder)
         self.notify = notify
+        self.jobs: dict[str, asyncio.Task] = {}  # travaux longs que l'utilisateur peut arrêter
         self.cases = Cases(self.store)
         from .watch import Watches
         self.watches = Watches(self.store)
         from .subjects import Subjects
         self.subjects = Subjects(self.store)
+
+    async def _job(self, stream_id: str | None, coro):
+        """Exécute un travail long ; arrêté par `cancel`, il renvoie {"cancelled": True} au lieu d'une erreur."""
+        if not stream_id:
+            return await coro
+        task = self.jobs[stream_id] = asyncio.ensure_future(coro)
+        try:
+            await asyncio.wait({task})
+            return {"cancelled": True, "refused": None} if task.cancelled() else task.result()
+        finally:
+            task.cancel()
+            self.jobs.pop(stream_id, None)
+
+    async def cancel(self, stream_id: str):
+        task = self.jobs.get(stream_id)
+        return bool(task and task.cancel())
 
     async def search(self, query: str, filters: dict | None = None, live: bool = True,
                      stream_id: str | None = None):
@@ -62,6 +79,38 @@ class Api:
     async def case_export_markdown(self, id: str):
         return self.cases.to_markdown(id)
 
+    async def case_export(self, id: str, fmt: str):
+        """Écrit le dossier dans Téléchargements (html, md ou json) et renvoie le chemin."""
+        from . import export
+        c = self.cases.get(id)
+        make = {"html": lambda: export.to_html(c), "md": lambda: self.cases.to_markdown(id), "json": lambda: export.to_json(c)}
+        if fmt not in make:
+            raise ValueError(f"format inconnu : {fmt}")
+        return export.save_text(f"{c['name']}.{fmt}", make[fmt]())
+
+    async def case_import(self, text: str):
+        from . import export
+        d = export.parse_import(text)
+        c = self.cases.create(d["name"])
+        return self.cases.save(c["id"], d["nodes"], d["edges"], summary=d["summary"])
+
+    async def save_csv(self, name: str, rows: list):
+        """Tableau CSV ; une cellule qui ressemble à une formule est neutralisée (elle s'exécuterait dans un tableur)."""
+        import csv
+        import io
+        from . import export
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        for row in rows[:10000]:
+            cells = ["" if v is None else str(v) for v in row]
+            w.writerow(["'" + v if v.lstrip()[:1] in ("=", "+", "-", "@") else v for v in cells])
+        return export.save_text(f"{name}.csv", "\ufeff" + buf.getvalue())
+
+    async def case_add_items(self, id: str, items: list):
+        for item in items[:100]:
+            await self.case_add_item(id, item)
+        return self.cases.get(id)
+
     async def case_add_item(self, id: str, item: dict):
         """Ajoute un résultat de recherche comme nœud (sans doublon)."""
         from .models import Item
@@ -86,8 +135,8 @@ class Api:
         async def progress(p):
             if stream_id:
                 await self.notify("explore.progress", {"stream_id": stream_id, **p})
-        return await explore(self.engine, self.cases, question, depth=depth, max_nodes=max_nodes,
-                             use_ai=use_ai, progress=progress)
+        return await self._job(stream_id, explore(self.engine, self.cases, question, depth=depth, max_nodes=max_nodes,
+                                                  use_ai=use_ai, progress=progress))
 
     # --- catalogue d'outils externes ---
     async def catalog(self):
@@ -141,9 +190,9 @@ class Api:
         return out
 
     # --- chat ---
-    async def chat(self, messages: list, case_id: str | None = None):
+    async def chat(self, messages: list, case_id: str | None = None, stream_id: str | None = None):
         from .chat import chat
-        return await chat(self, messages, case_id)
+        return await self._job(stream_id, chat(self, messages, case_id, stream_id))
 
     # --- liens entre sources ---
     async def find_links(self, case_id: str, deep: bool = True):

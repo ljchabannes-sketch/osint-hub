@@ -48,10 +48,17 @@ export const cases = {
   save: (id: string, nodes: GNode[], edges: GEdge[], name?: string) => rpc<Case>("case_save", { id, nodes, edges, name }),
   remove: (id: string) => rpc<boolean>("case_delete", { id }),
   markdown: (id: string) => rpc<string>("case_export_markdown", { id }),
+  exportFile: (id: string, fmt: "html" | "md" | "json") => rpc<string>("case_export", { id, fmt }),
+  importJson: (text: string) => rpc<Case>("case_import", { text }),
+  addItems: (id: string, items: Item[]) => rpc<Case>("case_add_items", { id, items }),
   addItem: (id: string, item: Item) => rpc<Case>("case_add_item", { id, item }),
   pivots: (node: GNode) => rpc<{ id: string; label: string }[]>("pivots", { node }),
   pivot: (node: GNode, pivot_id: string) => rpc<PivotOut>("pivot", { node, pivot_id }),
 };
+
+/** Arrête une exploration ou une réponse de l'assistant en cours. */
+export const cancelJob = (stream_id: string) => rpc<boolean>("cancel", { stream_id });
+export const saveCsv = (name: string, rows: (string | null)[][]) => rpc<string>("save_csv", { name, rows });
 
 /** Dossier actif, partagé entre la recherche (« Ajouter à la carte ») et la carte. */
 export const activeCase = {
@@ -70,7 +77,7 @@ export const activeCase = {
 export type ExploreProgress = { stream_id: string; case_id: string; message: string; nodes: GNode[]; edges: GEdge[]; count: number };
 export const explore = {
   run: (question: string, stream_id: string, depth = 2, max_nodes = 60, use_ai = true) =>
-    rpc<{ case?: Case; refused: { reason: string; alternative: string } | null; ai?: string | null }>("explore", { question, depth, max_nodes, use_ai, stream_id }),
+    rpc<{ case?: Case; refused: { reason: string; alternative: string } | null; ai?: string | null; cancelled?: boolean }>("explore", { question, depth, max_nodes, use_ai, stream_id }),
   aiStatus: () => rpc<{ provider: string | null; ollama_models: string[] }>("ai_status"),
 };
 
@@ -123,7 +130,7 @@ export const watch = {
 export type ChatMsg = { role: "user" | "assistant"; content: string };
 export type ChatSuggestion = { type: "explore" | "add_to_map" | "find_links" | "watch"; label: string; query: string; ref: string; item?: Item };
 export type ChatStep = { tool: string; query: string; count: number; purpose?: string; refused?: boolean; error?: string };
-export type ChatOut = { reply: string; steps: ChatStep[]; suggestions: ChatSuggestion[]; provider: string | null; results: Item[] };
-export const chatApi = { send: (messages: ChatMsg[], case_id?: string | null) => rpc<ChatOut>("chat", { messages, case_id }) };
+export type ChatOut = { cancelled?: boolean; refs?: Record<string, { node?: string; url?: string; title: string }>; reply: string; steps: ChatStep[]; suggestions: ChatSuggestion[]; provider: string | null; results: Item[] };
+export const chatApi = { send: (messages: ChatMsg[], case_id: string | null, stream_id: string) => rpc<ChatOut>("chat", { messages, case_id, stream_id }) };
 /** Signale aux vues qu'un dossier a été modifié ailleurs (chat, surveillance). */
 export const caseChanged = (id: string) => window.dispatchEvent(new CustomEvent("case-changed", { detail: id }));

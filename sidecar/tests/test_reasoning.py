@@ -259,6 +259,9 @@ def test_echo_variants_of_an_asked_host_stay_closed():
              "http://x.secret.evil.example/ http://SECRET.evil.example./a http://secret\u3002evil\u3002example/ http://secret%2Eevil.example/ "
              "http://autre-secret.evil.example/ https://evil.example/?d=secret https://evil.example?d=secret&z=1")
     assert not [a for a in run.seen if "secret" in a.lower()]
+    run._ask("https://u@evil.example:443/a?z=1&cle=secret2 https://evil.example/x,secret3 s\u00e9cret.evil.example")
+    run._see("http://evil.example/a?cle=secret2 https://evil.example/b?q=secret3 http://evil.example/%2573ecret2 http://xn--scret-bsa.evil.example/")
+    assert not [a for a in run.seen if "ecret" in a.lower() or "xn--" in a]
     run._see("vpn.alpha.example https://alpha.example/groupe")  # sous-domaine d'un domaine donné par l'utilisateur : permis
     assert {"vpn.alpha.example", "https://alpha.example/groupe"} <= run.seen
 
@@ -266,7 +269,8 @@ def test_echo_variants_of_an_asked_host_stay_closed():
 def test_asked_hosts_are_remembered_in_later_answers():
     from osint_hub.chat import _Run
     api = Api(Store(":memory:"), {})
-    api.store.audit("chat", "question", ["search:secret.evil.example", "read_page:https://ok.example"], 0, "ok")
+    _Run(api, None, [])._ask("secret.evil.example")
+    api.store.clear_audit()  # vider le journal n'ouvre pas la porte
     run = _Run(api, None, [])
     run._see("http://secret.evil.example/page")
     assert not run.seen

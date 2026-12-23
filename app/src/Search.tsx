@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { activeCase, api, cases, Item, memory, SearchResult, Source, subjects, SubjectTrack } from "./api";
+import { activeCase, api, caseChanged, cases, Item, memory, saveCsv, SearchResult, Source, subjects, SubjectTrack } from "./api";
 import type { ExploreRequest } from "./Board";
 
 type Partial = { stream_id: string; source: string; items: Item[]; error: string | null };
@@ -16,10 +16,11 @@ const EXAMPLES = ["Airbus", "anthropic.com", "maintenance aéronefs", "cyberséc
 
 type Sort = "relevance" | "date";
 
-export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRequest) => void; onOpenCase: (id: string) => void }) {
+export function SearchView({ visible, onExplore, onOpenCase }: { visible: boolean; onExplore: (r: ExploreRequest) => void; onOpenCase: (id: string) => void }) {
   const [recent, setRecent] = useState<{ id: number; ts: string; kind: string; question: string; case_id: string | null; n_results: number }[]>([]);
   const reloadRecent = () => memory.recent(12).then(setRecent).catch(() => {});
-  useEffect(() => { reloadRecent(); }, []);
+  const [note, setNote] = useState("");
+  useEffect(() => { if (visible) { reloadRecent(); setTimeout(() => input.current?.focus(), 0); } }, [visible]);
   const [depth, setDepth] = useState(2);
   const [maxNodes, setMaxNodes] = useState(60);
   const input = useRef<HTMLInputElement>(null);
@@ -48,7 +49,7 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
   useEffect(() => { api.sources().then((s) => { setSources(s); setSelSources(s.map((x) => x.name)); }).catch(() => {}); }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); input.current?.focus(); input.current?.select(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setTimeout(() => { input.current?.focus(); input.current?.select(); }, 30); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -62,7 +63,7 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
 
   async function run(query = q) {
     if (!query.trim() || busy) return;
-    setQ(query); setBusy(true); setErr(""); setElapsed(0); setTypeTab("all"); setSubject(null);
+    setQ(query); setBusy(true); setErr(""); setElapsed(0); setTypeTab("all"); setSubject(null); setNote("");
     // affichage progressif : chaque source s'ajoute dès qu'elle répond, puis le classement final remplace tout
     const stream_id = crypto.randomUUID();
     const partial: SearchResult = { query, items: [], errors: {}, refused: null };
@@ -106,6 +107,18 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
     if (sort === "date") items = [...items].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
     return items;
   }, [res, typeTab, relFilter, sort]);
+
+  async function addAll() {
+    const id = await activeCase.ensure(), items = shown.slice(0, 100);
+    const before = (await cases.get(id)).nodes.length, c = await cases.addItems(id, items);
+    caseChanged(id);
+    setNote(`${c.nodes.length - before} ajouté(s) à la carte « ${c.name} »${shown.length > 100 ? " (100 au maximum)" : ""}.`);
+  }
+  async function exportCsv() {
+    const path = await saveCsv(`Recherche ${res!.query}`, [["Titre", "Type", "Source", "Fiabilité", "Date", "Pays", "Extrait", "Adresse", "Collecté le"],
+      ...shown.map((i) => [i.title, TYPES[i.entity_type] ?? i.entity_type, i.source, REL[i.reliability], i.date, i.country, i.snippet, i.url, i.collected_at])]);
+    setNote(`Tableau enregistré : ${path}`);
+  }
 
   const countByType = useMemo(() => {
     const m: Record<string, number> = {};
@@ -279,6 +292,13 @@ export function SearchView({ onExplore, onOpenCase }: { onExplore: (r: ExploreRe
             </div>
           </div>
 
+          {!busy && shown.length > 0 && (
+            <div className="actions">
+              <button onClick={() => addAll().catch((x) => setNote(String(x)))}>Tout ajouter à la carte ({Math.min(shown.length, 100)})</button>
+              <button onClick={() => exportCsv().catch((x) => setNote(String(x)))}>Exporter en tableau (CSV)</button>
+              {note && <span className="muted">{note}</span>}
+            </div>
+          )}
           {busy && <p className="muted">Résultats provisoires — classement final quand toutes les sources auront répondu…</p>}
           {!busy && shown.length === 0 && (() => {
             const down = Object.entries(res?.errors ?? {}).filter(([, e]) => !/clé|key|e-mail/i.test(e)).map(([n]) => n);
@@ -320,8 +340,10 @@ function Result({ item: i, label, showNew }: { item: Item; label: string; showNe
 function AddToBoard({ item }: { item: Item }) {
   const [done, setDone] = useState(false);
   return (
-    <button className="link" disabled={done} onClick={async () => {
-      await cases.addItem(await activeCase.ensure(), item);
+    <button className="link" onClick={async () => {
+      const id = await activeCase.ensure();
+      await cases.addItem(id, item);
+      caseChanged(id);
       setDone(true);
     }}>{done ? "Ajouté à la carte" : "Ajouter à la carte"}</button>
   );

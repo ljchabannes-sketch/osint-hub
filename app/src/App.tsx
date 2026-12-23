@@ -27,6 +27,13 @@ export function App() {
     listen("watch:alert", () => setUnread((n) => n + 1)).then((f) => (off = f)).catch(() => {});
     return () => off?.();
   }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setView("search"); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const [focus, setFocus] = useState<{ id: string } | null>(null);
+  const showNode = (id: string) => { setFocus({ id }); setView("board"); };
   const explore = (r: ExploreRequest) => { setExploreReq(r); setView("board"); };
   const openCase = (id: string) => { activeCase.set(id); setView("board"); };
   return (
@@ -48,8 +55,11 @@ export function App() {
         <button className={`navassist ${chatOpen ? "active" : ""}`} onClick={() => setChatOpen(!chatOpen)}>Assistant {chatOpen ? "·  ouvert" : ""}</button>
         <button className={`navfoot ${view === "support" ? "active" : ""}`} onClick={() => setView("support")}>Soutenir le projet</button>
       </nav>
-      <main className={view === "board" || view === "globe" ? "full" : ""}>{view === "search" ? <SearchView onExplore={explore} onOpenCase={openCase} /> : view === "board" ? <BoardView request={exploreReq} onConsumed={() => setExploreReq(null)} /> : view === "watch" ? <WatchView onOpenCase={openCase} /> : view === "globe" ? <GlobeView /> : view === "tools" ? <ToolsView /> : view === "sources" ? <SourcesView /> : view === "ai" ? <AiView /> : view === "support" ? <SupportView /> : <AuditView />}</main>
-      {chatOpen && <ChatPanel onExplore={explore} onClose={() => setChatOpen(false)} />}
+      <main className={view === "board" || view === "globe" ? "full" : ""}>
+        {/* gardée en mémoire : les résultats restent là quand on revient */}
+        <div style={{ display: view === "search" ? undefined : "none" }}><SearchView visible={view === "search"} onExplore={explore} onOpenCase={openCase} /></div>
+        {view === "search" ? null : view === "board" ? <BoardView request={exploreReq} onConsumed={() => setExploreReq(null)} focus={focus} /> : view === "watch" ? <WatchView onOpenCase={openCase} /> : view === "globe" ? <GlobeView /> : view === "tools" ? <ToolsView /> : view === "sources" ? <SourcesView /> : view === "ai" ? <AiView /> : view === "support" ? <SupportView /> : <AuditView />}</main>
+      {chatOpen && <ChatPanel onNode={showNode} onExplore={explore} onClose={() => setChatOpen(false)} />}
     </div>
   );
 }

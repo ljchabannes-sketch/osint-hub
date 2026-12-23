@@ -106,7 +106,7 @@ class Cases:
             lines += ["## Liens", ""]
             for e in c["edges"]:
                 a, b = nodes[e["source"]]["label"], nodes[e["target"]]["label"]
-                origin = "source" if e.get("origin") == "source" else "ajout manuel"
+                origin = {"source": "source", "suggested": "à vérifier"}.get(e.get("origin"), "ajout manuel")
                 lines.append(f"- {a} → *{e.get('label') or 'lié à'}* → {b} ({origin}){cite(e.get('evidence_url'))}"
                              + (f" — {e['note']}" if e.get("note") else ""))
             lines.append("")

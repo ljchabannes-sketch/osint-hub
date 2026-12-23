@@ -131,7 +131,19 @@ fn delete_secret(name: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// WebKitGTK avec le pilote NVIDIA laisse parfois des zones blanches non redessinées (rendu DMABUF).
+/// On prend alors son autre mode d'affichage, sauf si l'utilisateur a déjà choisi.
+#[cfg(target_os = "linux")]
+fn avoid_blank_areas() {
+    const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(VAR).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        std::env::set_var(VAR, "1");
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    avoid_blank_areas(); // avant tout autre fil d'exécution et avant la création de la fenêtre
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(AppState { sidecar: Mutex::new(None), next_id: AtomicU64::new(1) })

@@ -8,9 +8,9 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 ## Fonctions
 
-**Recherche fédérée.** Une requête interroge toutes les sources en parallèle ; les résultats s'affichent au fil de l'eau, puis sont dédupliqués et classés (BM25 + vecteurs multilingues, fusion RRF). Filtres par source, type, pays, période et fiabilité.
+**Recherche fédérée.** Une requête interroge toutes les sources en parallèle ; les résultats s'affichent au fil de l'eau, puis sont dédupliqués et classés (BM25 + vecteurs multilingues, fusion RRF). Filtres par source, type, pays, période et fiabilité. Les résultats s'ajoutent d'un coup à la carte ou s'exportent en tableau CSV.
 
-**Carte d'enquête.** Les entités sont des nœuds, les relations des liens sourcés. Clic droit sur un nœud pour pivoter (maison mère, filiales, marchés, certificats, archives…). Export Markdown avec citations numérotées.
+**Carte d'enquête.** Les entités sont des nœuds, les relations des liens sourcés. Clic droit sur un nœud pour pivoter (maison mère, filiales, marchés, certificats, archives…). Recherche dans la carte, filtres par type, rangement automatique, chronologie, annulation (Ctrl+Z) et liste des liens à vérifier, à valider ou rejeter un par un. Export en rapport HTML autonome (lisible hors ligne, imprimable en PDF), en Markdown, ou en JSON réimportable pour partager un dossier.
 
 **Exploration automatique.** À partir d'une question, l'application cherche, trie les pistes avec l'IA, pivote sur plusieurs niveaux et construit la carte seule. L'IA pose ensuite des hypothèses et choisit elle-même jusqu'à trois séries de recherches complémentaires, puis rédige une synthèse qui distingue faits sourcés, déductions et incertitudes.
 
@@ -22,7 +22,7 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 **Veille.** Une question peut être ré-explorée automatiquement (6 h à 1 mois) ; une alerte signale ce qui a changé. Tourne tant que l'application est ouverte.
 
-**Assistant.** Barre latérale de discussion qui voit la carte ouverte, enquête seule (jusqu'à dix étapes de lecture : recherche, registres liés, pages publiques, analyse de domaine, failles exploitées, indices communs) et propose les actions qui modifient la carte (ajouter, explorer, surveiller) : vous les validez d'un clic.
+**Assistant.** Barre latérale de discussion qui voit la carte ouverte, enquête seule (jusqu'à dix étapes de lecture : recherche, registres liés, pages publiques, analyse de domaine, failles exploitées, indices communs) et propose les actions qui modifient la carte (ajouter, explorer, surveiller) : vous les validez d'un clic. Chaque numéro de source est cliquable, et l'enquête peut être arrêtée à tout moment.
 
 **Outils intégrés.** Séismes (USGS), feux (NASA FIRMS), trafic aérien ADS-B (zone, militaires, squawks d'urgence), navires AIS, satellites (CelesTrak), exposition d'une IP ou d'un domaine (DNS, Shodan InternetDB, sans scan), enregistrement de domaine (RDAP), infrastructures OpenStreetMap, lieux Wikipédia, position du soleil et ombres, métadonnées d'image (GPS arrondi au niveau ville), estimation de foule, requêtes de recherche avancée, catastrophes naturelles (GDACS, NASA EONET), opérateur d'une IP ou d'un AS (RIPEstat), protections d'un domaine (SPF, DMARC, DNSSEC…), failles activement exploitées (CISA KEV, EPSS), météo passée (Open-Meteo) et météo spatiale (NOAA). Plus un catalogue d'outils externes ouverts dans le navigateur.
 

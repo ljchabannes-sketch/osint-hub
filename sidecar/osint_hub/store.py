@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, action TEXT, query TEXT,
   sources TEXT, result_count INTEGER, outcome TEXT
 );
+CREATE TABLE IF NOT EXISTS ai_addresses (host TEXT, parts TEXT, ts TEXT, PRIMARY KEY (host, parts));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS memory (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, question TEXT, norm TEXT, embedding BLOB,
@@ -131,6 +132,16 @@ class Store:
         self.db.execute("DELETE FROM audit")
         self.db.commit()
 
+    # --- adresses écrites par l'IA (garde-fou de l'assistant, voir chat.py) ---
+    def add_ai_addresses(self, rows: list[tuple[str, list[str]]]) -> None:
+        ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.db.executemany("INSERT OR REPLACE INTO ai_addresses VALUES (?,?,?)",
+                            [(h, json.dumps(p, ensure_ascii=False), ts) for h, p in rows])
+        self.db.commit()
+
+    def ai_addresses(self) -> list[tuple[str, list[str]]]:
+        return [(r["host"], json.loads(r["parts"])) for r in self.db.execute("SELECT host, parts FROM ai_addresses")]
+
     # --- rétention ---
     def get_setting(self, key: str, default: str) -> str:
         r = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
@@ -146,13 +157,16 @@ class Store:
         n = self.db.execute("DELETE FROM items WHERE collected_at < ?", (cutoff,)).rowcount
         n += self.db.execute("DELETE FROM audit WHERE ts < ?", (cutoff,)).rowcount
         n += self.db.execute("DELETE FROM memory WHERE ts < ?", (cutoff,)).rowcount
+        # plus longtemps que l'index : un résultat encore présent doit rester couvert par le garde-fou
+        late = (datetime.now(timezone.utc) - timedelta(days=2 * days + 1)).isoformat(timespec="seconds")
+        self.db.execute("DELETE FROM ai_addresses WHERE ts < ?", (late,))
         self.db.commit()
         from .subjects import Subjects  # suivi par sujet : même durée de conservation
         n += Subjects(self).apply_retention(cutoff)
         return n
 
     def wipe(self) -> None:
-        self.db.executescript("DELETE FROM items; DELETE FROM audit; DELETE FROM memory;")
+        self.db.executescript("DELETE FROM items; DELETE FROM audit; DELETE FROM memory; DELETE FROM ai_addresses;")
         for t in ("alerts", "watches", "cases", "subjects"):  # tables créées par d'autres modules, si présentes
             try:
                 self.db.execute(f"DELETE FROM {t}")

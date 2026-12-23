@@ -14,7 +14,8 @@
       {
         "title": "OSINT Hub",
         "width": 1200,
-        "height": 800
+        "height": 800,
+        "backgroundColor": "#111214"
       }
     ],
     "security": {

@@ -360,6 +360,7 @@ async def discover_for_case(cases, store, embedder, case_id: str, deep: bool = T
     finally:
         if reader:
             await reader.client.aclose()
+    c = cases.get(case_id)  # relu : la carte a pu être modifiée pendant la recherche
     have = {e["id"] for e in c["edges"]}
     new = [e for e in new if e["id"] not in have]
     cases.save(case_id, c["nodes"], c["edges"] + new)

@@ -91,8 +91,40 @@ def redact(text: str) -> str:
 
 
 def _plain(text: str) -> str:
-    """Forme de comparaison : décodée, minuscule, caractères de compatibilité (dont le point pleine chasse) ramenés à l'ASCII."""
-    return unicodedata.normalize("NFKC", unquote(unquote(str(text)))).replace("\u3002", ".").replace("/?", "?").lower().strip()
+    """Forme de comparaison : décodée jusqu'au bout, minuscule, caractères de compatibilité ramenés à l'ASCII."""
+    t = str(text)
+    for _ in range(6):
+        if (d := unquote(t)) == t:
+            break
+        t = d
+    return unicodedata.normalize("NFKC", t).replace("\u3002", ".").lower().strip()
+
+
+def _host(h: str) -> str:
+    h = h.strip("*%.-_").removeprefix("www.")
+    try:
+        return h.encode("idna").decode()
+    except UnicodeError:
+        return h
+
+
+def _split(address: str) -> tuple[str, set[str]]:
+    """Adresse décomposée : (hôte sans identifiants ni port, éléments du chemin et des paramètres)."""
+    bare = _plain(address)
+    bare = bare.split("://", 1)[1] if "://" in bare[:12] else bare
+    m = re.match(r"[^/?#\\]*", bare)
+    host = _host(m[0].rsplit("@", 1)[-1].split(":")[0])
+    return host, {x for x in re.split(r"[/?#\\&=;,+|:\s]+", bare[m.end():]) if x}
+
+
+def _written(query: str) -> list[tuple[str, set[str]]]:
+    """Tous les hôtes d'une requête, chacun avec les éléments écrits dans le même mot."""
+    out = []
+    for word in query.split():
+        host, parts = _split(word)
+        hosts = {_host(x) for x in re.split(r"[/?#@:,;|\\()<>\"'=&\[\]{}\s]+", _plain(word))} | {host}
+        out += [(h, parts - {h}) for h in hosts if "." in h]
+    return out
 
 
 def _personal(url: str) -> bool:
@@ -120,7 +152,7 @@ def case_context(case: dict | None, max_nodes: int = 120) -> str:
     return "\n".join(lines)
 
 
-async def chat(api, messages: list[dict], case_id: str | None = None) -> dict:
+async def chat(api, messages: list[dict], case_id: str | None = None, stream_id: str | None = None) -> dict:
     last = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     v = check_query(last)
     if not v.allowed:
@@ -151,7 +183,7 @@ async def chat(api, messages: list[dict], case_id: str | None = None) -> dict:
 
     async def record(step: dict) -> None:
         steps.append(step)
-        await api.notify("chat.progress", {"steps": steps})
+        await api.notify("chat.progress", {"stream_id": stream_id, "steps": steps})
 
     try:
         for step in range(MAX_TOOL_STEPS + 1):
@@ -212,10 +244,14 @@ async def chat(api, messages: list[dict], case_id: str | None = None) -> dict:
     sources += [f"[P{k}] {run.pages[k - 1]}" for k in cited(reply, "P")]
     if draft and not REF.search(reply):
         reply += "\n\n(Réponse sans source citée par l'IA : à vérifier avant de l'utiliser.)"
+    # pour l'interface : chaque numéro cité mène à l'entité de la carte ou à la page source
+    refs = {f"C{k}": {"node": run.nodes[k - 1]["id"], "title": run.nodes[k - 1]["label"]} for k in cited(reply, "C")}
+    refs |= {f"R{k}": {"url": results[k - 1]["url"], "title": results[k - 1]["title"]} for k in cited(reply, "R")}
+    refs |= {f"P{k}": {"url": run.pages[k - 1], "title": run.pages[k - 1]} for k in cited(reply, "P")}
     if sources:
         reply += "\n\nSources :\n" + "\n".join(sources)
     return {"reply": reply or "(pas de réponse)", "steps": steps, "suggestions": sugg,
-            "provider": provider.name, "results": results}
+            "provider": provider.name, "results": results, "refs": refs}
 
 
 MAX_NODES = 120
@@ -265,20 +301,16 @@ class _Run:
         self.reader = None
         # uniquement du contenu qui ne vient pas de l'IA
         self.seen: set[str] = set()
-        # requêtes écrites par l'IA : une source peut les recopier dans ses résultats
-        self.asked: list[str] = []
-        self.asked_hosts: set[str] = set()
+        # Adresses écrites par l'IA dans ses recherches : une source peut les recopier dans ses résultats, et ces
+        # résultats restent dans l'index. Elles sont donc mémorisées d'une réponse à l'autre.
+        self.asked: list[tuple[str, set[str]]] = []
         for n in self.nodes:
             self._see(n.get("url"), n.get("label"), n.get("snippet"))
         for m in messages:
             if m["role"] == "user":
                 self._see(m["content"])
-        # celles des réponses précédentes aussi : leurs résultats restent dans l'index local
-        for row in api.store.audit_log(500) if api else []:
-            if row["action"] == "chat":
-                for st in row["sources"]:
-                    if st.startswith("search:"):
-                        self._ask(st.removeprefix("search:"))
+        if api:
+            self.asked = [(h, set(p)) for h, p in api.store.ai_addresses()]
 
     def _see(self, *texts) -> None:
         for t in texts:
@@ -288,23 +320,22 @@ class _Run:
                 self._allow(d.removeprefix("www."))
 
     def _ask(self, query: str) -> None:
-        """Retient une requête écrite par l'IA, et les hôtes qu'elle contient s'ils n'étaient pas déjà connus."""
-        q = _plain(query)[:1000]
-        self.asked.append(q)
-        self.asked_hosts |= {h for part in re.split(r"[\s/?#@:,;|\\()<>\"'=&\[\]]+", q)
-                             if "." in (h := part.strip("*%.").removeprefix("www.")) and h not in self.seen}
+        new = _written(query)
+        self.asked += new
+        if self.api and new:
+            self.api.store.add_ai_addresses([(h, sorted(p)) for h, p in new])
 
     def _allow(self, address: str) -> None:
-        """Une adresse que l'IA a elle-même écrite dans une requête ne devient pas « vue » parce qu'une source la répète :
-        ni cet hôte, ni ses sous-domaines, quels que soient le port ou le chemin ajoutés."""
-        bare = _plain(address).split("://", 1)[-1].removeprefix("www.").rstrip("/")
-        host = re.split(r"[/?#\\]", bare, maxsplit=1)[0].rsplit("@", 1)[-1].split(":")[0].strip(".").removeprefix("www.")
-        if host not in self.seen and any(host == h or host.endswith("." + h) for h in self.asked_hosts):
-            return
-        if address not in self.seen and any(
-                bare in q or any(t in bare for t in q.split() if re.search(r"[/?]", t.split("://", 1)[-1])) for q in self.asked
-                if bare != host or host not in self.seen):
-            return
+        """Une adresse que l'IA a elle-même écrite ne devient pas « vue » parce qu'une source la répète. Refusés : un hôte
+        inconnu qu'elle a écrit et ses sous-domaines ; sur un hôte connu, tout chemin ou paramètre qu'elle a écrit."""
+        host, parts = _split(address)
+        for h, written in self.asked:
+            if host != h and not host.endswith("." + h):
+                continue
+            if h not in self.seen and host not in self.seen:
+                return
+            if any(w == x or (min(len(w), len(x)) >= 4 and (w in x or x in w)) for w in written for x in parts):
+                return
         self.seen.add(address)
 
     async def close(self) -> None:
@@ -324,6 +355,7 @@ class _Run:
         return "\n".join(lines) or "aucun résultat"
 
     async def search(self, q: str) -> tuple[str, int]:
+        q = q[:300]  # même texte pour la recherche et pour le garde-fou
         self._ask(q)
         r = await self.api.engine.search(q, limit=12)
         errs = f"Sources en erreur : {', '.join(r.errors)}.\n" if r.errors else ""

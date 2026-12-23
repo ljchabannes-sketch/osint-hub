@@ -110,7 +110,7 @@ button.danger { color: var(--ko); }
 .toast { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 10; background: var(--panel); border: 1px solid var(--line); padding: 6px 14px; border-radius: 6px; font-size: 13px; }
 button.explore { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .explog { position: absolute; left: 12px; bottom: 12px; z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 12px; max-width: 520px; display: flex; flex-direction: column; gap: 2px; }
-.summary { position: absolute; right: 12px; top: 56px; bottom: 12px; width: min(460px, 45%); z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow: auto; font-size: 13px; }
+.summary { position: absolute; right: 12px; top: 12px; bottom: 12px; width: min(460px, 60%); z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow: auto; font-size: 13px; }
 .summary-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
 .md { white-space: pre-wrap; line-height: 1.55; }
 
@@ -279,3 +279,51 @@ table.mini td, table.mini th { padding: 4px 8px; }
 .modellist small { display: block; color: var(--muted); }
 .modellist .muted { white-space: nowrap; }
 .modellist p { padding: 10px; }
+
+/* --- texte de l'IA, panneaux de la carte --- */
+.rich { display: flex; flex-direction: column; gap: 5px; line-height: 1.55; overflow-wrap: anywhere; }
+.rich p, .rich h4 { margin: 0; }
+.rich h4 { font-size: 13px; margin-top: 6px; }
+.rich .li { display: flex; gap: 7px; }
+.cite { font: 600 11px/1 ui-monospace, monospace; padding: 0 2px; border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+a.cite::after { content: none; }
+.btoolbar.sub { padding-top: 6px; padding-bottom: 6px; }
+.btoolbar.sub input { width: 190px; }
+.btoolbar .chip { padding: 2px 8px; }
+button[aria-pressed="true"]:not(.chip):not(.primary) { border-color: var(--accent); }
+.dim { opacity: .22; }
+.sidepanel { position: absolute; left: 12px; top: 12px; bottom: 12px; width: min(340px, 70%); z-index: 11; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; overflow: auto; font-size: 12.5px; }
+.check { border-top: 1px solid var(--line); padding: 9px 0; display: flex; flex-direction: column; gap: 4px; }
+.check .link { text-align: left; padding: 0; color: var(--text); }
+.check .row { display: flex; gap: 6px; }
+.when { display: grid; grid-template-columns: 74px 1fr; gap: 8px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0 !important; background: none; padding: 6px 0; }
+.when time { color: var(--muted); }
+.when small { display: block; color: var(--faint); }
+.cases .spacer { flex: 1; }
+.import { font-size: 12px; color: var(--muted); padding: 7px 9px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.import input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.import:focus-within { outline: 1px solid var(--accent); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.board { display: flex; }
+.cases { width: 200px; flex-shrink: 0; }
+.canvas { flex: 1; }
+.stage { flex: 1; position: relative; display: flex; min-height: 0; overflow: hidden; }
+.btoolbar button { white-space: nowrap; }
+.btoolbar select { width: 96px; padding: 4px 6px; }
+.btoolbar input.title { min-width: 120px; flex: 0 1 220px; }
+.btoolbar.sub { flex-wrap: nowrap; overflow-x: auto; }
+.btoolbar.sub > * { flex-shrink: 0; }
+.btoolbar.sub .spacer { flex: 1 0 0; }
+.inspector { position: absolute; right: 0; top: 0; bottom: 0; z-index: 12; width: min(300px, 80%); background: var(--panel); }
+.sidepanel { box-sizing: border-box; }
+.when time { white-space: nowrap; font-size: 11.5px; }
+
+/* Seule la zone centrale défile : la page entière reste fixe (WebKitGTK redessine mal une page longue avec colonnes collantes). */
+html, body { height: 100%; background: var(--bg); overflow: hidden; }
+.shell { height: 100vh; min-height: 0; overflow: hidden; }
+.shell > main { height: 100vh; max-width: none; overflow-y: auto; background: var(--bg); }
+.shell > main:not(.full) > * { max-width: 1086px; }
+.shell > main.full { overflow: hidden; }
+nav, .chat { position: static; }
+nav { overflow-y: auto; }
+.tabs { flex-wrap: wrap; min-width: 0; }

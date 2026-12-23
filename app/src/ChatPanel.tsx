@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { activeCase, caseChanged, cases, chatApi, ChatMsg, ChatOut, ChatStep, ChatSuggestion, links, watch } from "./api";
+import { activeCase, caseChanged, cancelJob, cases, chatApi, ChatMsg, ChatOut, ChatStep, ChatSuggestion, links, watch } from "./api";
 import { ExploreRequest } from "./Board";
+import { RichText } from "./RichText";
 
 const TOOL: Record<string, string> = {
   search: "Recherche", expand: "Registres liés", read_page: "Lecture de page", domain: "Analyse de domaine",
@@ -14,18 +15,19 @@ function Step({ s }: { s: ChatStep }) {
 
 type Turn = ChatMsg & { out?: ChatOut };
 
-export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreRequest) => void; onClose: () => void }) {
+export function ChatPanel({ onExplore, onClose, onNode }: { onNode: (id: string) => void; onExplore: (r: ExploreRequest) => void; onClose: () => void }) {
   const [turns, setTurns] = useState<Turn[]>(() => JSON.parse(sessionStorage.getItem("chat") || "[]"));
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Record<string, string>>({});
   const [live, setLive] = useState<ChatStep[]>([]);
+  const job = useRef("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { sessionStorage.setItem("chat", JSON.stringify(turns.slice(-40))); end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, busy]);
 
   useEffect(() => {
     let off: (() => void) | undefined, gone = false;
-    listen<{ steps: ChatStep[] }>("chat:progress", ({ payload }) => setLive(payload.steps)).then((f) => { if (gone) f(); else off = f; }).catch(() => {});
+    listen<{ stream_id: string; steps: ChatStep[] }>("chat:progress", ({ payload }) => { if (payload.stream_id === job.current) setLive(payload.steps); }).then((f) => { if (gone) f(); else off = f; }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
 
@@ -33,8 +35,10 @@ export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreReques
     if (!q.trim() || busy) return;
     const next: Turn[] = [...turns, { role: "user", content: q.trim() }];
     setTurns(next); setText(""); setLive([]); setBusy(true);
+    job.current = crypto.randomUUID();
     try {
-      const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), activeCase.get());
+      const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), activeCase.get(), job.current);
+      if (out.cancelled) { setTurns([...next, { role: "assistant", content: "Réponse arrêtée à votre demande." }]); return; }
       setTurns([...next, { role: "assistant", content: out.reply, out }]);
     } catch (x) {
       setTurns([...next, { role: "assistant", content: `Erreur : ${x}` }]);
@@ -74,12 +78,12 @@ export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreReques
         {turns.map((t, k) => (
           <div key={k} className={`msg ${t.role}`}>
             {t.out?.steps.map((s, j) => <Step key={j} s={s} />)}
-            <div className="md">{t.content}</div>
+            {t.role === "assistant" ? <RichText text={t.content} refs={t.out?.refs} onNode={onNode} /> : <div className="md">{t.content}</div>}
             {t.out?.suggestions.map((s, j) => {
               const key = `${k}-${j}`;
               return <button key={key} className="sugg" disabled={!!done[key]} onClick={() => apply(s, key)}>{s.label}{done[key] ? ` — ${done[key]}` : ""}</button>;
             })}
-            {t.out?.provider && <div className="muted small">{t.out.provider}</div>}
+            {t.out?.provider && <div className="muted small">{t.out.provider} · <button className="link" onClick={() => navigator.clipboard.writeText(t.content)}>Copier</button></div>}
           </div>
         ))}
         {busy && <div className="msg assistant">{live.map((s, j) => <Step key={j} s={s} />)}<div className="muted">L'assistant enquête, cela peut prendre quelques minutes…</div></div>}
@@ -88,7 +92,7 @@ export function ChatPanel({ onExplore, onClose }: { onExplore: (r: ExploreReques
       <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea rows={2} value={text} placeholder="Votre question…" onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        <button disabled={busy || !text.trim()}>Envoyer</button>
+        {busy ? <button type="button" onClick={() => cancelJob(job.current)}>Arrêter</button> : <button disabled={!text.trim()}>Envoyer</button>}
       </form>
     </aside>
   );
