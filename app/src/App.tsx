@@ -34,6 +34,10 @@ export function App() {
   }, []);
   const [focus, setFocus] = useState<{ id: string } | null>(null);
   const showNode = (id: string) => { setFocus({ id }); setView("board"); };
+  // Ces pages restent en mémoire une fois ouvertes : changer d'onglet n'interrompt ni n'efface un travail en cours.
+  const [opened, setOpened] = useState<View[]>([]);
+  useEffect(() => { if ((view === "board" || view === "tools") && !opened.includes(view)) setOpened([...opened, view]); }, [view]);
+  const [working, setWorking] = useState({ board: false, chat: false });
   const explore = (r: ExploreRequest) => { setExploreReq(r); setView("board"); };
   const openCase = (id: string) => { activeCase.set(id); setView("board"); };
   return (
@@ -46,20 +50,26 @@ export function App() {
             {items.map((v) => (
               <button key={v} className={view === v ? "active" : ""} onClick={() => { setView(v); if (v === "watch") setUnread(0); }}>
                 <span>{LABELS[v]}</span>
+                {v === "board" && working.board && <span className="work" role="status">en cours</span>}
                 {v === "watch" && unread > 0 && <span className="count">{unread}</span>}
               </button>
             ))}
           </div>
         ))}
         <span className="spacer" />
-        <button className={`navassist ${chatOpen ? "active" : ""}`} onClick={() => setChatOpen(!chatOpen)}>Assistant {chatOpen ? "·  ouvert" : ""}</button>
+        <button className={`navassist ${chatOpen ? "active" : ""}`} onClick={() => setChatOpen(!chatOpen)}>Assistant {working.chat ? "· travaille…" : chatOpen ? "·  ouvert" : ""}</button>
         <button className={`navfoot ${view === "support" ? "active" : ""}`} onClick={() => setView("support")}>Soutenir le projet</button>
       </nav>
       <main className={view === "board" || view === "globe" ? "full" : ""}>
-        {/* gardée en mémoire : les résultats restent là quand on revient */}
         <div style={{ display: view === "search" ? undefined : "none" }}><SearchView visible={view === "search"} onExplore={explore} onOpenCase={openCase} /></div>
-        {view === "search" ? null : view === "board" ? <BoardView request={exploreReq} onConsumed={() => setExploreReq(null)} focus={focus} /> : view === "watch" ? <WatchView onOpenCase={openCase} /> : view === "globe" ? <GlobeView /> : view === "tools" ? <ToolsView /> : view === "sources" ? <SourcesView /> : view === "ai" ? <AiView /> : view === "support" ? <SupportView /> : <AuditView />}</main>
-      {chatOpen && <ChatPanel onNode={showNode} onExplore={explore} onClose={() => setChatOpen(false)} />}
+        {(view === "board" || opened.includes("board")) && (
+          <div style={{ display: view === "board" ? "contents" : "none" }}>
+            <BoardView visible={view === "board"} request={exploreReq} onConsumed={() => setExploreReq(null)} focus={focus} onBusy={(b) => setWorking((w) => ({ ...w, board: b }))} />
+          </div>
+        )}
+        {(view === "tools" || opened.includes("tools")) && <div style={{ display: view === "tools" ? undefined : "none" }}><ToolsView /></div>}
+        {view === "search" || view === "board" || view === "tools" ? null : view === "watch" ? <WatchView onOpenCase={openCase} /> : view === "globe" ? <GlobeView /> : view === "sources" ? <SourcesView /> : view === "ai" ? <AiView /> : view === "support" ? <SupportView /> : <AuditView />}</main>
+      <ChatPanel open={chatOpen} onBusy={(b) => setWorking((w) => ({ ...w, chat: b }))} onNode={showNode} onExplore={explore} onClose={() => setChatOpen(false)} />
     </div>
   );
 }

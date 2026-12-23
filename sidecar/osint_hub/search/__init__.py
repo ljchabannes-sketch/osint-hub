@@ -14,6 +14,7 @@ from ..store import Store
 from .embed import HashEmbedder, cosine
 
 RRF_K = 60
+LIVE_TIMEOUT = 18
 OnPartial = Callable[[str, list[Item], str | None], Awaitable[None]]
 
 
@@ -121,18 +122,23 @@ class Engine:
             self.store.upsert(items, self.embedder.embed([f"{i.title} {i.snippet}" for i in items]))
         self.store.set_setting("embedder", self.embedder.name)
 
-    async def _live(self, name: str, conn: Connector, query: str, limit: int) -> tuple[str, list[Item] | Exception]:
+    async def _live(self, name: str, conn: Connector, query: str, limit: int,
+                    max_wait: float = LIVE_TIMEOUT) -> tuple[str, list[Item] | Exception]:
         try:
-            items = await asyncio.wait_for(conn.search_live(query, limit), timeout=18)
+            items = await asyncio.wait_for(conn.search_live(query, limit), timeout=min(max_wait, LIVE_TIMEOUT))
             conn.status.update(ok=True, last_error=None)
             return name, items
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, TimeoutError) and max_wait < LIVE_TIMEOUT:
+                return name, TimeoutError("n'a pas répondu à temps")  # attente écourtée : la source n'est pas en panne
             conn.status.update(ok=False, last_error=str(e) or type(e).__name__)
             return name, e
 
     async def search(self, query: str, filters: Filters | None = None, live: bool = True,
-                     limit: int = 50, on_partial: OnPartial | None = None) -> SearchResult:
-        """`on_partial(source, items, error)` est appelé dès qu'une source répond, pour l'affichage progressif."""
+                     limit: int = 50, on_partial: OnPartial | None = None,
+                     max_wait: float = LIVE_TIMEOUT) -> SearchResult:
+        """`max_wait` : secondes laissées à chaque source ; les plus lentes sont alors signalées en erreur.
+        `on_partial(source, items, error)` est appelé dès qu'une source répond, pour l'affichage progressif."""
         from ..models import now_iso
         filters = filters or Filters()
         res = SearchResult(query=query, started_at=now_iso())
@@ -146,7 +152,7 @@ class Engine:
         active = {n: c for n, c in self.connectors.items() if not filters.sources or n in filters.sources}
         if live and active:
             fresh: list[Item] = []
-            tasks = [self._live(n, c, query, 20) for n, c in active.items()]
+            tasks = [self._live(n, c, query, 20, max_wait) for n, c in active.items()]
             for fut in asyncio.as_completed(tasks):
                 name, out = await fut
                 if isinstance(out, Exception):

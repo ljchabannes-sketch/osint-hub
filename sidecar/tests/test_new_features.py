@@ -96,8 +96,8 @@ async def test_watch_add_refuses_out_of_scope():
 async def test_chat_searches_then_answers_with_suggestion(monkeypatch):
     mock_all(respx)
     fake = ScriptedAI([
-        {"reply": "", "tool": "search", "query": "Airbus", "suggestions": []},
-        {"reply": "Airbus SE a un LEI [R1].", "tool": "none", "query": "",
+        {"reply": "", "actions": [{"tool": "search", "query": "Airbus", "ref": ""}], "suggestions": []},
+        {"reply": "Airbus SE a un LEI [R1].", "actions": [],
          "suggestions": [{"type": "add_to_map", "label": "Ajouter Airbus SE", "query": "", "ref": "R1"},
                          {"type": "add_to_map", "label": "inexistant", "query": "", "ref": "R99"}]},
     ])

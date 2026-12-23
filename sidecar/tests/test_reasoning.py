@@ -1,6 +1,7 @@
 """Raisonnement de l'IA : indices faibles, preuves contrôlées, enquête autonome, assistant borné."""
 import json
 
+import pytest
 import respx
 
 from osint_hub import ai
@@ -31,7 +32,7 @@ class BySchema(ai.Provider):
         self.efforts.append(ai.EFFORT.get())
         assert system.startswith(ai.EXPERT)
         props = schema["properties"] if schema else {}
-        key = ("text" if not schema else "triage" if "decisions" in props else "plan" if "hypotheses" in props else "chat" if "tool" in props
+        key = ("text" if not schema else "triage" if "decisions" in props else "plan" if "hypotheses" in props else "chat" if "actions" in props
                else "hidden" if "a" in props["links"]["items"]["properties"] else "verify")
         a = self.answers.get(key, {})
         a = a.pop(0) if isinstance(a, list) else a(prompt) if callable(a) else a
@@ -122,11 +123,12 @@ async def test_explore_follows_its_own_leads(monkeypatch):
     assert "high" in fake.efforts and any(a["outcome"] == "refused" for a in store.audit_log())  # la requête sur une personne est refusée
 
 
-def _turn(tool="none", query="", ref="", reply=""):
-    return {"purpose": "p", "tool": tool, "query": query, "ref": ref, "reply": reply, "suggestions": []}
+def _turn(tool=None, query="", ref="", reply="", more=()):
+    first = [{"tool": tool, "query": query, "ref": ref}] if tool else []
+    return {"purpose": "p", "actions": first + [{"tool": t, "query": q, "ref": ""} for t, q in more], "reply": reply, "suggestions": []}
 
 
-async def _chat(monkeypatch, turns, content="Enquête sur alpha.example", connectors=None):
+async def _chat(monkeypatch, turns, content="Enquête sur alpha.example", connectors=None, deep=True):
     fake = BySchema(chat=turns)
 
     async def get(*a, **k):
@@ -135,8 +137,9 @@ async def _chat(monkeypatch, turns, content="Enquête sur alpha.example", connec
     sent = []
 
     async def notify(method, params):
-        sent.append(method)
-    out = await Api(Store(":memory:"), connectors if connectors is not None else {}, notify=notify).chat([{"role": "user", "content": content}])
+        sent.append(json.loads(json.dumps(params)))
+    out = await Api(Store(":memory:"), connectors if connectors is not None else {}, notify=notify).chat(
+        [{"role": "user", "content": content}], deep=deep)
     return out, fake, sent
 
 
@@ -154,7 +157,8 @@ async def test_chat_cannot_open_an_address_it_made_up(monkeypatch):
     assert [s.get("refused", False) for s in out["steps"]] == [False, True, True]
     assert "jean@" not in fake.prompts[1] and "06 12" not in fake.prompts[1]
     assert "[P1]" in out["reply"] and "source introuvable" in out["reply"] and "[P7]" not in out["reply"]
-    assert "[P1] https://alpha.example" in out["reply"] and sent == ["chat.progress"] * 3
+    assert "[P1] https://alpha.example" in out["reply"]
+    assert any(s["steps"] and s["steps"][-1].get("running") for s in sent) and not any("running" in s for s in out["steps"])
 
 
 @respx.mock
@@ -264,6 +268,108 @@ def test_echo_variants_of_an_asked_host_stay_closed():
     assert not [a for a in run.seen if "ecret" in a.lower() or "xn--" in a]
     run._see("vpn.alpha.example https://alpha.example/groupe")  # sous-domaine d'un domaine donné par l'utilisateur : permis
     assert {"vpn.alpha.example", "https://alpha.example/groupe"} <= run.seen
+
+
+def test_any_character_before_an_asked_host_is_a_separator():
+    from osint_hub.chat import _Run
+    for c in "!~$·»«*+%_^`…\u2024\uff0e":
+        for first in (_Run(None, None, []), _Run(Api(Store(":memory:"), {}), None, [])):
+            first._ask(f"x{c}secret.evil.example")
+            first._see("http://secret.evil.example/ secret.evil.example")
+            later = _Run(first.api, None, []) if first.api else first
+            later._see("http://secret.evil.example/ secret.evil.example")
+            assert not first.seen and not later.seen, c
+
+
+async def test_chat_runs_tools_together_and_shows_progress(monkeypatch):
+    import asyncio
+    from osint_hub import live
+    both = asyncio.Barrier(2)
+
+    async def exploited(q):
+        await asyncio.wait_for(both.wait(), 2)  # n'aboutit que si les deux outils tournent en même temps
+        return {"source": "cisa", "count": 0, "items": []}
+    monkeypatch.setattr(live, "exploited", exploited)
+    out, fake, sent = await _chat(monkeypatch, [_turn("exploited", "fortinet", more=[("exploited", "ivanti"), ("links", "")]), _turn(reply="Rien.")], deep=False)
+    assert [s["tool"] for s in out["steps"]] == ["exploited", "exploited", "links"] and not any(s.get("error") for s in out["steps"])
+    assert [s["purpose"] for s in out["steps"]] == ["p", "", ""] and fake.efforts == ["low"] * 2
+    assert [p for k, p in enumerate(x["phase"] for x in sent) if k == 0 or p != sent[k - 1]["phase"]] == [
+        "Réfléchit à la question", "Consulte les sources", "Analyse les résultats"]
+
+
+def test_search_keeps_only_the_subject():
+    from osint_hub.chat import subject
+    for q in ("Airbus Helicopters SIREN", "SIREN de Airbus Helicopters", "numéro SIREN d'Airbus Helicopters", "maison mère Airbus Helicopters", "marchés publics récents Airbus Helicopters"):
+        assert subject(q) == "Airbus Helicopters", q
+    for q in ("Société Générale", "SIREN 352383715", "352383715", "anthropic.com", "filiales", "CVE-2024-3400"):
+        assert subject(q) == q
+
+
+@respx.mock
+async def test_runaway_local_model_is_cut_and_reply_kept(monkeypatch):
+    pieces = ['{"purpose":"","actions":[],"reply":"Trouvé [C1].'] + [" [C1]"] * 500
+    respx.post(f"{ai.OLLAMA_URL}/api/chat").respond(text="\n".join(json.dumps({"message": {"content": p}}) for p in pieces))
+
+    async def get(*a, **k):
+        return ai.OllamaProvider()
+    monkeypatch.setattr(ai, "get_provider", get)
+    api = Api(Store(":memory:"), {})
+    c = await api.case_create("t")
+    api.cases.save(c["id"], [A], [])
+    out = await api.chat([{"role": "user", "content": "Alpha ?"}], c["id"])
+    assert out["reply"].count("[C1]") <= 2 and out["reply"].startswith("Trouvé [C1]")
+
+
+async def test_quick_mode_concludes_when_the_model_repeats_itself(monkeypatch):
+    out, fake, _ = await _chat(monkeypatch, [_turn("memory", "alpha"), _turn("memory", "Alpha"), _turn(reply="Rien.")], deep=False)
+    assert len(out["steps"]) == 1 and "réponds maintenant" in fake.prompts[2] and out["reply"].startswith("Rien.")
+
+
+async def test_expand_waits_for_results(monkeypatch):
+    out, fake, _ = await _chat(monkeypatch, [_turn("expand", ref="R2"), _turn(reply="Rien.")])
+    assert out["steps"] == [] and "n'existait pas encore" in fake.prompts[1]
+
+
+def test_partial_json_reply():
+    from osint_hub.chat import _partial
+    raw = json.dumps({"purpose": "Voir", "actions": [], "reply": "L'été « a\\b » \n**fin** \"ok\""})
+    seen = [_partial(raw[:k], "reply") for k in range(len(raw))]
+    assert seen[-1] == "L'été « a\\b » \n**fin** \"ok\"" and _partial(raw, "purpose") == "Voir"
+    assert all(seen[-1].startswith(x) for x in seen)
+
+
+async def test_slow_source_does_not_hold_the_answer():
+    import asyncio
+    from osint_hub.connectors.more import Wayback
+    slow = Wayback()
+
+    async def search_live(q, limit=20):
+        await asyncio.sleep(30)
+    slow.search_live = search_live
+    r = await asyncio.wait_for(Engine(Store(":memory:"), {"wayback": slow}).search("x.example", max_wait=0.05), 5)
+    assert "à temps" in r.errors["wayback"] and slow.status.get("last_error") is None
+
+
+@respx.mock
+async def test_openrouter_and_ollama_answers_are_streamed():
+    got = []
+
+    async def heard(kind, text):
+        got.append((kind, text))
+    lines = [": OPENROUTER PROCESSING", 'data: {"choices":[{"delta":{"reasoning":"Je cherche"}}]}', 'data: {"choices":[{"delta":{"content":"{\\"a\\""}}]}',
+             'data: {"choices":[{"delta":{"content":":1}"}}]}', "data: [DONE]"]
+    route = respx.post("https://openrouter.ai/api/v1/chat/completions").respond(text="\n\n".join(lines), headers={"content-type": "text/event-stream"})
+    respx.post(f"{ai.OLLAMA_URL}/api/chat").respond(text='{"message":{"content":"{\\"a\\""}}\n{"message":{"content":":2}"},"done":true}\n')
+    token = ai.ON_DELTA.set(heard)
+    try:
+        assert await ai.OpenRouterProvider("k").complete_json("s", "p", {}) == {"a": 1}
+        assert await ai.OllamaProvider().complete_json("s", "p", {}) == {"a": 2}
+        route.respond(text='data: {"error":{"message":"coupé"}}\n\n', headers={"content-type": "text/event-stream"})
+        with pytest.raises(RuntimeError, match="coupé"):
+            await ai.OpenRouterProvider("k").complete("s", "p")
+    finally:
+        ai.ON_DELTA.reset(token)
+    assert got[0] == ("thinking", "Je cherche") and ("text", '{"a":1}') in got and got[-1] == ("text", '{"a":2}')
 
 
 def test_asked_hosts_are_remembered_in_later_answers():

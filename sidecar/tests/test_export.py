@@ -60,6 +60,21 @@ async def test_json_round_trip_and_hostile_import(api):
 async def test_csv_neutralises_formulas(api):
     t = Path(await api.save_csv("résultats", [["Titre", "Date"], ["=HYPERLINK(1)", None], [" +1", "a;b"]])).read_text(encoding="utf-8-sig")
     assert "'=HYPERLINK(1)" in t and "' +1" in t and '"a;b"' in t
+    t = Path(await api.save_csv("x", [["Alpha,=cmd()", 'Beta; "@SUM(1)', "2026-12-23, ok"]])).read_text(encoding="utf-8-sig")
+    assert "Alpha,'=cmd()" in t and "Beta;' \"\"@SUM" in t and '"2026-12-23, ok"' in t
+
+
+async def test_csv_padding_does_not_hide_a_formula(api):
+    import csv
+    import re
+    pads = [p * n for p in (" ", "'", '"', "\n", "\t", " \"", "\u00a0") for n in (1, 7, 8, 9, 20, 21, 50, 5000)]
+    cells = [f"{start}{p}=cmd()" for p in pads for start in ("", "Alpha,", "Alpha;", "Alpha\n")]
+    path = await api.save_csv("x", [[c] for c in cells])
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        got = [r[0] for r in csv.reader(f, delimiter=";")]
+    assert len(got) == len(cells)
+    for v in got:
+        assert not any(re.sub(r"""^[\s"]+""", "", x).startswith("=") for x in re.split(r"[,;\t\r\n]", v)), repr(v[:60])
 
 
 async def test_long_job_can_be_cancelled(api, monkeypatch):

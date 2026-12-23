@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { activeCase, caseChanged, cancelJob, cases, chatApi, ChatMsg, ChatOut, ChatStep, ChatSuggestion, links, watch } from "./api";
+import { activeCase, caseChanged, cancelJob, cases, chatApi, ChatLive, ChatMsg, ChatOut, ChatStep, ChatSuggestion, links, watch } from "./api";
 import { ExploreRequest } from "./Board";
 import { RichText } from "./RichText";
 
@@ -9,35 +9,60 @@ const TOOL: Record<string, string> = {
   exploited: "Failles exploitées", links: "Indices communs", memory: "Mémoire",
 };
 function Step({ s }: { s: ChatStep }) {
-  const end = s.refused ? "refusé" : s.error ? "indisponible" : `${s.count} résultat(s)`;
-  return <div className="step" title={s.error ?? s.purpose}>{TOOL[s.tool] ?? s.tool}{s.query ? ` : ${s.query}` : ""} · {end}{s.purpose ? <div className="muted">{s.purpose}</div> : null}</div>;
+  const end = s.running ? s.detail ?? "en cours…" : s.refused ? "refusé" : s.error ? "indisponible" : `${s.count} résultat(s)`;
+  const mark = s.running ? "◌" : s.refused || s.error ? "✕" : "✓";
+  return <div className={`step ${s.running ? "running" : ""}`} title={s.error ?? s.purpose}><span className="state" aria-hidden="true">{mark}</span> {TOOL[s.tool] ?? s.tool}{s.query ? ` : ${s.query}` : ""} · {end}{s.seconds != null ? ` · ${s.seconds.toFixed(1).replace(".", ",")} s` : ""}{s.purpose ? <div className="muted">{s.purpose}</div> : null}</div>;
+}
+
+/** Ce que l'assistant fait en ce moment : étapes, phase, raisonnement résumé, réponse qui s'écrit. */
+function Progress({ live, since }: { live: ChatLive | null; since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  return (
+    <div className="msg assistant">
+      {live?.steps.map((s, j) => <Step key={j} s={s} />)}
+      <div className="phase" role="status">{live?.phase || "Démarre"}<span className="muted" aria-hidden="true"> · {Math.max(0, Math.round((now - since) / 1000))} s</span></div>
+      {live?.thought && !live.draft && !live.steps.some((s) => s.purpose === live.thought) && <div className="thought">{live.thought}</div>}
+      {live?.draft && <RichText text={live.draft} />}
+    </div>
+  );
 }
 
 type Turn = ChatMsg & { out?: ChatOut };
 
-export function ChatPanel({ onExplore, onClose, onNode }: { onNode: (id: string) => void; onExplore: (r: ExploreRequest) => void; onClose: () => void }) {
+/** Reste monté même fermé : la réponse en cours continue et s'affiche au retour. */
+export function ChatPanel({ open, onBusy, onExplore, onClose, onNode }: { open: boolean; onBusy: (b: boolean) => void; onNode: (id: string) => void; onExplore: (r: ExploreRequest) => void; onClose: () => void }) {
   const [turns, setTurns] = useState<Turn[]>(() => JSON.parse(sessionStorage.getItem("chat") || "[]"));
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Record<string, string>>({});
-  const [live, setLive] = useState<ChatStep[]>([]);
-  const job = useRef("");
+  const [live, setLive] = useState<ChatLive | null>(null);
+  const [since, setSince] = useState(0);
+  const [deep, setDeep] = useState(() => localStorage.getItem("chat-deep") === "1");
+  const pace = (d: boolean) => { setDeep(d); localStorage.setItem("chat-deep", d ? "1" : "0"); };
+  useEffect(() => { onBusy(busy); }, [busy]);
+  useEffect(() => { if (open) end.current?.scrollIntoView(); }, [open]);
+  const job = useRef(""), warmed = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { sessionStorage.setItem("chat", JSON.stringify(turns.slice(-40))); end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, busy]);
 
   useEffect(() => {
     let off: (() => void) | undefined, gone = false;
-    listen<{ stream_id: string; steps: ChatStep[] }>("chat:progress", ({ payload }) => { if (payload.stream_id === job.current) setLive(payload.steps); }).then((f) => { if (gone) f(); else off = f; }).catch(() => {});
+    listen<ChatLive>("chat:progress", ({ payload }) => { if (payload.stream_id === job.current) setLive(payload); }).then((f) => { if (gone) f(); else off = f; }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
 
-  async function send(q = text) {
+  // suit le texte qui s'écrit, sauf si l'utilisateur est remonté lire plus haut
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { const b = body.current; if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 160) b.scrollTop = b.scrollHeight; }, [live]);
+
+  async function send(q = text, thorough = deep) {
     if (!q.trim() || busy) return;
     const next: Turn[] = [...turns, { role: "user", content: q.trim() }];
-    setTurns(next); setText(""); setLive([]); setBusy(true);
+    setTurns(next); setText(""); setLive(null); setSince(Date.now()); setBusy(true);
     job.current = crypto.randomUUID();
     try {
-      const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), activeCase.get(), job.current);
+      const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), activeCase.get(), job.current, thorough);
       if (out.cancelled) { setTurns([...next, { role: "assistant", content: "Réponse arrêtée à votre demande." }]); return; }
       setTurns([...next, { role: "assistant", content: out.reply, out }]);
     } catch (x) {
@@ -56,7 +81,7 @@ export function ChatPanel({ onExplore, onClose, onNode }: { onNode: (id: string)
   }
 
   return (
-    <aside className="chat">
+    <aside className="chat" style={open ? undefined : { display: "none" }}>
       <div className="chat-head">
         <b>Assistant</b>
         <span className="muted small">voit la carte ouverte</span>
@@ -64,14 +89,14 @@ export function ChatPanel({ onExplore, onClose, onNode }: { onNode: (id: string)
         <button className="link" onClick={() => { setTurns([]); setDone({}); }}>Effacer</button>
         <button className="link" onClick={onClose}>×</button>
       </div>
-      <div className="chat-body">
+      <div className="chat-body" ref={body}>
         {turns.length === 0 && (
           <div className="muted small">
             Posez une question sur votre enquête. L'assistant enquête seul : recherches, registres, pages publiques, recoupements. Il vous
             propose ensuite des actions (ajouter à la carte, explorer, surveiller) que vous validez d'un clic.
             <div className="chips" style={{ marginTop: 8 }}>
-              {["Enquête à fond sur la carte ouverte", "Trouve les liens les plus discrets", "Quels liens restent à vérifier ?", "Que manque-t-il pour conclure ?"].map((e) =>
-                <button key={e} className="chip" onClick={() => send(e)}>{e}</button>)}
+              {([["Enquête à fond sur la carte ouverte", true], ["Trouve les liens les plus discrets", true], ["Quels liens restent à vérifier ?", deep], ["Que manque-t-il pour conclure ?", deep]] as [string, boolean][]).map(([e, d]) =>
+                <button key={e} className="chip" onClick={() => send(e, d)}>{e}</button>)}
             </div>
           </div>
         )}
@@ -86,11 +111,15 @@ export function ChatPanel({ onExplore, onClose, onNode }: { onNode: (id: string)
             {t.out?.provider && <div className="muted small">{t.out.provider} · <button className="link" onClick={() => navigator.clipboard.writeText(t.content)}>Copier</button></div>}
           </div>
         ))}
-        {busy && <div className="msg assistant">{live.map((s, j) => <Step key={j} s={s} />)}<div className="muted">L'assistant enquête, cela peut prendre quelques minutes…</div></div>}
+        {busy && <Progress live={live} since={since} />}
         <div ref={end} />
       </div>
+      <div className="pace" role="group" aria-label="Rythme de l'assistant">
+        <button aria-pressed={!deep} title="Quelques recherches, réponse courte" onClick={() => pace(false)}>Rapide</button>
+        <button aria-pressed={deep} title="Enquête complète et recoupée, plusieurs minutes possibles" onClick={() => pace(true)}>Approfondi</button>
+      </div>
       <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea rows={2} value={text} placeholder="Votre question…" onChange={(e) => setText(e.target.value)}
+        <textarea rows={2} value={text} onFocus={() => { if (!warmed.current && !busy) { warmed.current = true; chatApi.warm().catch(() => {}); } }} placeholder="Votre question…" onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
         {busy ? <button type="button" onClick={() => cancelJob(job.current)}>Arrêter</button> : <button disabled={!text.trim()}>Envoyer</button>}
       </form>

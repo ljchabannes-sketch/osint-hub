@@ -56,17 +56,19 @@ const fromFlow = (nodes: Node<NData>[], edges: Edge[]) => ({
   edges: edges.map((e) => ({ ...(e.data as unknown as GEdge), label: String(e.label ?? "") })),
 });
 
+const PENDING = "…";
 type Focus = { id: string } | null;
-export function BoardView(props: { request: ExploreRequest | null; onConsumed: () => void; focus: Focus }) {
+export function BoardView(props: { visible: boolean; onBusy: (b: boolean) => void; request: ExploreRequest | null; onConsumed: () => void; focus: Focus }) {
   return <ReactFlowProvider><Board {...props} /></ReactFlowProvider>;
 }
 
-function Board({ request, onConsumed, focus }: { request: ExploreRequest | null; onConsumed: () => void; focus: Focus }) {
+function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boolean; onBusy: (b: boolean) => void; request: ExploreRequest | null; onConsumed: () => void; focus: Focus }) {
   const [summary, setSummary] = useState<string | null>(null);
   const [diff, setDiff] = useState<CaseDiff | null>(null);
   const [showSummary, setShowSummary] = useState(true);
   const [log, setLog] = useState<string[]>([]);
   const [exploring, setExploring] = useState(false);
+  const [linking, setLinking] = useState(false);
   const [aiName, setAiName] = useState<string | null>(null);
   const [list, setList] = useState<CaseSummary[]>([]);
   const [caseId, setCaseId] = useState<string | null>(null);
@@ -78,6 +80,9 @@ function Board({ request, onConsumed, focus }: { request: ExploreRequest | null;
   const [menu, setMenu] = useState<{ x: number; y: number; node: GNode; pivots: { id: string; label: string }[] } | null>(null);
   const [msg, setMsg] = useState("");
   const loaded = useRef(false);
+  const left = useRef(0);      // nombre d'entités au moment où l'on a quitté la page
+  const cur = useRef("");      // dossier affiché ; PENDING tant que l'exploration n'a pas créé le sien
+  const running = useRef("");  // dossier que le moteur est en train de remplir : l'interface n'y écrit pas
   const flow = useReactFlow();
   const [panel, setPanel] = useState<"review" | "time" | null>(null);
   const [find, setFind] = useState("");
@@ -119,27 +124,48 @@ function Board({ request, onConsumed, focus }: { request: ExploreRequest | null;
   const refreshList = () => cases.list().then(setList);
 
   async function open(id: string, keep = true) {
+    const before = cur.current;
     if (keep) await flush(); else dirty.current = null; // le moteur vient de modifier ce dossier : sa version fait foi
     loaded.current = false;
     const c = await cases.get(id);
+    cur.current = id;
     activeCase.set(id);
     setCaseId(id); setName(c.name);
     setNodes(c.nodes.map(toFlowNode)); setEdges(c.edges.map(toFlowEdge)); setSummary(c.summary ?? null); setDiff(c.diff ?? null);
     setSelNode(null); setSelEdge(null);
-    if (id !== caseId) { past.current = []; setCanUndo(false); }
+    if (id !== before) { past.current = []; setCanUndo(false); }
     saved.current = JSON.stringify({ ...fromFlow(c.nodes.map(toFlowNode), c.edges.map(toFlowEdge)), name: c.name });
-    setTimeout(() => (loaded.current = true), 0);
+    if (id !== running.current) setTimeout(() => (loaded.current = true), 0);
   }
 
+  // La page reste montée quand on change d'onglet : au retour, on ne recharge que si le dossier a changé ailleurs.
+  useEffect(() => { onBusy(exploring || linking); });
   useEffect(() => {
+    if (!visible) { left.current = nodes.length; flush().catch(() => {}); return; }
     explore.aiStatus().then((s) => setAiName(s.provider)).catch(() => {});
-    if (request) { onConsumed(); runExplore(request); return; }
-    activeCase.ensure().then(open).then(refreshList);
-  }, []);
+    if (nodes.length !== left.current) setTimeout(() => flow.fitView({ maxZoom: 1.2 }), 80); // elle s'est remplie pendant qu'elle était masquée
+    if (request) {
+      onConsumed();
+      if (running.current) flash("Une exploration est déjà en cours : attendez sa fin ou arrêtez-la."); else runExplore(request);
+      return;
+    }
+    if (cur.current === PENDING) return;
+    (async () => {
+      const id = await activeCase.ensure();
+      if (id === cur.current) {
+        await flush();
+        const c = await cases.get(id);
+        const same = JSON.stringify({ ...fromFlow(c.nodes.map(toFlowNode), c.edges.map(toFlowEdge)), name: c.name }) === saved.current;
+        if (!same && !running.current) await open(id);
+      } else await open(id);
+      refreshList();
+    })().catch((x) => flash(String(x)));
+  }, [visible, request]);
 
   /** Exploration automatique : la carte se remplit au fil des événements du moteur. */
   async function runExplore(r: ExploreRequest) {
     await flush();
+    cur.current = running.current = PENDING;
     loaded.current = false; // pas de sauvegarde côté interface pendant que le moteur écrit le dossier
     setExploring(true); setLog([`Exploration de « ${r.question} »…`]); setSummary(null);
     setNodes([]); setEdges([]); setSelNode(null); setSelEdge(null); setName(`Exploration : ${r.question}`);
@@ -150,53 +176,59 @@ function Board({ request, onConsumed, focus }: { request: ExploreRequest | null;
     try {
       unlisten = await listen<ExploreProgress>("explore:progress", ({ payload: p }) => {
         if (p.stream_id !== stream_id) return;
-        current = p.case_id; setCaseId(p.case_id);
+        current = running.current = p.case_id;
         setLog((l) => [...l, p.message]);
+        if (cur.current === PENDING) { cur.current = p.case_id; activeCase.set(p.case_id); setCaseId(p.case_id); }
+        if (cur.current !== p.case_id) return; // un autre dossier est affiché : on n'y mélange rien
         if (p.nodes.length) setNodes((ns) => { const have = new Set(ns.map((n) => n.id)); return [...ns, ...p.nodes.filter((n) => !have.has(n.id)).map(toFlowNode)]; });
         if (p.edges.length) setEdges((es) => { const have = new Set(es.map((e) => e.id)); return [...es, ...p.edges.filter((e) => !have.has(e.id)).map(toFlowEdge)]; });
       });
     } catch { /* sans événements : on aura le résultat final */ }
     try {
       const out = await explore.run(r.question, stream_id, r.depth, r.maxNodes);
-      if (out.cancelled) { if (current) await open(current); setLog((l) => [...l, "Exploration arrêtée. Les étapes déjà terminées sont conservées."]); return; }
+      running.current = "";
+      const watching = cur.current === PENDING || cur.current === current;
+      if (out.cancelled) { if (current && watching) await open(current); setLog((l) => [...l, "Exploration arrêtée. Les étapes déjà terminées sont conservées."]); return; }
       if (out.refused) { setLog((l) => [...l, `Hors périmètre : ${out.refused!.reason} Alternative : ${out.refused!.alternative}`]); return; }
+      if (out.case && !watching) { flash(`Exploration terminée : « ${out.case.name} » est dans vos dossiers.`); return; }
       if (out.case) { await open(out.case.id); setShowSummary(true); }
     } catch (e) {
       setLog((l) => [...l, `Erreur : ${e}`]);
     } finally {
+      running.current = "";
+      if (cur.current === PENDING) await activeCase.ensure().then((id) => open(id)).catch(() => {}); // refus ou panne avant la création du dossier
       unlisten(); setExploring(false); setJob(""); refreshList();
     }
   }
 
   // sauvegarde automatique, différée
   useEffect(() => {
-    if (!caseId || !loaded.current) return;
+    if (!caseId || !loaded.current || caseId === running.current) return;
     dirty.current = { id: caseId, g: fromFlow(nodes, edges), name };
     const t = setTimeout(() => { flush().then(refreshList).catch((x) => flash(`Sauvegarde impossible : ${x}`)); }, 600);
     return () => clearTimeout(t);
   }, [nodes, edges, name, caseId]);
 
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(""), 5000); };
-  const [linking, setLinking] = useState(false);
   async function findLinks() {
     if (!caseId) return;
     await flush();
     setLinking(true); flash("Recherche de liens : lecture des pages publiques des entités (robots.txt respecté)…");
     try {
       const r = await links.find(caseId);
-      await open(caseId);
+      if (cur.current === caseId) await open(caseId);
       flash(`${r.edges.length} lien(s) trouvé(s) entre sources, en pointillés : à vérifier dans l'inspecteur.${r.ai ? "" : " (sans IA : indices bruts)"}`);
     } catch (x) { flash(String(x)); } finally { setLinking(false); }
   }
   useEffect(() => {
-    const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id === caseId) open(id, false); };
+    const h = (e: Event) => { const id = (e as CustomEvent).detail; if (id === caseId && id !== running.current) open(id, false); };
     window.addEventListener("case-changed", h);
     return () => window.removeEventListener("case-changed", h);
   }, [caseId]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !(e.target as HTMLElement).closest("input, textarea")) { e.preventDefault(); undo(); }
+      if (visible && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !(e.target as HTMLElement).closest("input, textarea")) { e.preventDefault(); undo(); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);

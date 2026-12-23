@@ -95,15 +95,21 @@ class Api:
         return self.cases.save(c["id"], d["nodes"], d["edges"], summary=d["summary"])
 
     async def save_csv(self, name: str, rows: list):
-        """Tableau CSV ; une cellule qui ressemble à une formule est neutralisée (elle s'exécuterait dans un tableur)."""
+        """Tableau CSV. Ce qui ressemble à une formule est neutralisé (elle s'exécuterait dans un tableur), au début d'une
+        cellule comme après une virgule : certains tableurs découpent sur un autre séparateur que le nôtre."""
         import csv
         import io
+        import re
         from . import export
+
+        def safe(v: str) -> str:
+            v = re.sub(r"""[\s"']{8,}""", " ", v)  # un long remplissage ne doit pas éloigner la formule du séparateur
+            return re.sub(r"""(^|[,;\t\r\n])(?=[\s"']{0,8}[=+\-@])""", r"\1'", v)
         buf = io.StringIO()
-        w = csv.writer(buf, delimiter=";")
+        w = csv.writer(buf, delimiter=";", quoting=csv.QUOTE_ALL)
         for row in rows[:10000]:
             cells = ["" if v is None else str(v) for v in row]
-            w.writerow(["'" + v if v.lstrip()[:1] in ("=", "+", "-", "@") else v for v in cells])
+            w.writerow([safe(v) for v in cells])
         return export.save_text(f"{name}.csv", "\ufeff" + buf.getvalue())
 
     async def case_add_items(self, id: str, items: list):
@@ -190,9 +196,22 @@ class Api:
         return out
 
     # --- chat ---
-    async def chat(self, messages: list, case_id: str | None = None, stream_id: str | None = None):
+    async def chat(self, messages: list, case_id: str | None = None, stream_id: str | None = None, deep: bool = False):
         from .chat import chat
-        return await self._job(stream_id, chat(self, messages, case_id, stream_id))
+        return await self._job(stream_id, chat(self, messages, case_id, stream_id, deep))
+
+    async def chat_warm(self) -> bool:
+        """Modèle local seulement : les fournisseurs en ligne n'ont rien à charger, et rien ne leur est envoyé."""
+        from . import ai
+        from .chat import SYSTEM
+        p = await ai.get_provider(self.store)
+        if not isinstance(p, ai.OllamaProvider):
+            return False
+        try:
+            await p.warm(SYSTEM)
+        except Exception:  # noqa: BLE001  simple avance : la question chargera le modèle
+            return False
+        return True
 
     # --- liens entre sources ---
     async def find_links(self, case_id: str, deep: bool = True):

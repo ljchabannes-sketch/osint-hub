@@ -327,3 +327,17 @@ html, body { height: 100%; background: var(--bg); overflow: hidden; }
 nav, .chat { position: static; }
 nav { overflow-y: auto; }
 .tabs { flex-wrap: wrap; min-width: 0; }
+
+/* --- progression de l'assistant --- */
+.step .state { display: inline-block; width: 1.1em; }
+.step.running { color: var(--text); }
+.step.running .state { animation: turn 1.4s linear infinite; color: var(--accent); }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .step.running .state { animation: none; } }
+.phase { font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.phase .muted { font-weight: 400; }
+.thought { color: var(--muted); font-size: 12px; border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0; overflow-wrap: anywhere; }
+.pace { display: flex; gap: 6px; padding: 8px 12px 0; border-top: 1px solid var(--line); }
+.pace button { padding: 3px 9px; font-size: 12px; }
+.pace + .chat-input { border-top: 0; }
+.work { margin-left: auto; font-size: 11px; color: var(--accent); }

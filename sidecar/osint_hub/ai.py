@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from abc import ABC, abstractmethod
 from contextvars import ContextVar
+from typing import Awaitable, Callable
 
 import httpx
 
@@ -21,6 +23,26 @@ OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 
 # Profondeur de raisonnement demandée au modèle : "low" pour trier, "high" pour enquêter et relier.
 EFFORT: ContextVar[str] = ContextVar("effort", default="medium")
+
+# Écoute de la réponse en cours d'écriture : reçoit ("text" ou "thinking", texte complet reçu jusqu'ici).
+OnDelta = Callable[[str, str], Awaitable[None]]
+ON_DELTA: ContextVar[OnDelta | None] = ContextVar("on_delta", default=None)
+
+
+class Prompt(str):
+    """Message en morceaux. Les `stable` premiers, identiques à l'étape suivante, sont relus depuis le cache du fournisseur."""
+    parts: list[str]
+    stable: int
+
+    @classmethod
+    def of(cls, parts: list[str], stable: int) -> "Prompt":
+        p = cls("\n\n".join(parts))
+        p.parts, p.stable = parts, stable
+        return p
+
+
+LOOP = re.compile(r"(.{3,60}?)\1{7,}$", re.S)  # un petit modèle qui répète sans fin le même morceau
+
 
 EXPERT = """Tu es une analyste OSINT de très haut niveau : enquêtes sur des sociétés, montages capitalistiques, marchés \
 publics, infrastructures web, sanctions, vulnérabilités. Tu es reconnue pour repérer les liens ténus que les autres \
@@ -63,7 +85,10 @@ class Provider(ABC):
             out = json.loads(raw)
         except json.JSONDecodeError:
             start, end = raw.find("{"), raw.rfind("}")
-            out = json.loads(raw[start:end + 1]) if start >= 0 else {}
+            try:
+                out = json.loads(raw[start:end + 1]) if start >= 0 else {}
+            except json.JSONDecodeError:
+                out = {}  # réponse coupée
         return out if isinstance(out, dict) else {}
 
 
@@ -73,14 +98,35 @@ class OllamaProvider(Provider):
         self.name = f"ollama:{model}"
 
     async def complete(self, system: str, prompt: str, schema: dict | None = None) -> str:
+        # Sans num_ctx, Ollama coupe en silence les longs contextes. Mais un grand contexte déborde des petites cartes
+        # graphiques et ralentit tout : on ne le demande que si le texte l'exige (environ 3 caractères par jeton).
+        ctx = 8192 if (len(system) + len(prompt)) / 3 + 1500 < 8192 else 16384
+        heard, text = ON_DELTA.get(), ""
         async with httpx.AsyncClient(timeout=600) as c:
-            r = await c.post(f"{OLLAMA_URL}/api/chat", json={
-                "model": self.model, "stream": False, "format": schema or None,
-                # sans num_ctx, Ollama coupe en silence les longs contextes (carte, résultats)
-                "options": {"temperature": 0.2, "num_ctx": 16384},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
-            r.raise_for_status()
-            return r.json()["message"]["content"]
+            async with c.stream("POST", f"{OLLAMA_URL}/api/chat", json={
+                    "model": self.model, "stream": True, "format": schema or None, "keep_alive": "15m",
+                    "options": {"temperature": 0.2, "num_ctx": ctx, "num_predict": 4000},
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    if not line.strip():
+                        continue
+                    d = json.loads(line)
+                    if d.get("error"):
+                        raise RuntimeError(f"Ollama : {str(d['error'])[:200]}")
+                    text += (d.get("message") or {}).get("content") or ""
+                    if heard:
+                        await heard("text", text)
+                    if m := LOOP.search(text[-500:]):
+                        return text[:len(text) - len(m[0])] + m[1]  # coupé : la suite n'aurait été que répétition
+        return text
+
+    async def warm(self, system: str) -> None:
+        """Charge le modèle et lit la consigne d'avance, pendant que l'utilisateur écrit sa question."""
+        async with httpx.AsyncClient(timeout=60) as c:
+            await c.post(f"{OLLAMA_URL}/api/chat", json={
+                "model": self.model, "stream": False, "keep_alive": "15m", "options": {"num_ctx": 8192, "num_predict": 1},
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": "Bonjour"}]})
 
     @staticmethod
     async def models() -> list[str]:
@@ -104,11 +150,22 @@ class ClaudeProvider(Provider):
         kwargs: dict = {"output_config": {"effort": EFFORT.get()}}
         if schema:
             kwargs["output_config"]["format"] = {"type": "json_schema", "schema": schema}
+        heard = ON_DELTA.get()
+        if heard:  # résumé du raisonnement, pour montrer ce que l'IA est en train de faire
+            kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
+        content: str | list = prompt
+        if isinstance(prompt, Prompt):
+            content = [{"type": "text", "text": ("\n\n" if k else "") + x} for k, x in enumerate(prompt.parts)]
+            content[prompt.stable - 1]["cache_control"] = {"type": "ephemeral"}
         # le raisonnement compte dans max_tokens : marge large, donc réponse en flux
         async with self.client.beta.messages.stream(
                 model=self.MODEL, max_tokens=48000, system=system,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": content}],
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs) as stream:
+            if heard:
+                async for ev in stream:
+                    if ev.type in ("text", "thinking"):
+                        await heard(ev.type, ev.snapshot)
             resp = await stream.get_final_message()
         if resp.stop_reason == "refusal":
             raise RuntimeError("Claude a refusé la demande.")
@@ -133,10 +190,19 @@ class OpenRouterProvider(Provider):
         if schema:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "result", "strict": True, "schema": schema}}
+        heard = ON_DELTA.get()
+        if heard:
+            body["stream"] = True
         async with httpx.AsyncClient(timeout=600) as c:
             for attempt in range(2):
-                r = await c.post(f"{self.URL}/chat/completions", json=body, headers={
-                    "Authorization": f"Bearer {self.key}", "X-Title": "OSINT Hub"})
+                r = await c.send(c.build_request("POST", f"{self.URL}/chat/completions", json=body, headers={
+                    "Authorization": f"Bearer {self.key}", "X-Title": "OSINT Hub"}), stream=True)
+                if r.status_code == 200 and "event-stream" in r.headers.get("content-type", ""):
+                    try:
+                        return await self._read_stream(r, heard)
+                    finally:
+                        await r.aclose()
+                await r.aread()
                 wait = r.headers.get("retry-after", "5")
                 if r.status_code != 429 or attempt or not wait.isdigit() or int(wait) > 30:
                     break
@@ -153,6 +219,23 @@ class OpenRouterProvider(Provider):
             if not data.get("choices"):
                 raise RuntimeError(f"OpenRouter : {str((data.get('error') or {}).get('message') or 'réponse vide')[:200]}")
             return data["choices"][0]["message"]["content"] or ""
+
+    @staticmethod
+    async def _read_stream(r: httpx.Response, heard: OnDelta | None) -> str:
+        got = {"text": "", "thinking": ""}
+        async for line in r.aiter_lines():
+            if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                continue  # lignes vides et commentaires d'attente
+            d = json.loads(line[5:])
+            if d.get("error"):
+                raise RuntimeError(f"OpenRouter : {str(d['error'].get('message') or 'réponse interrompue')[:200]}")
+            delta = ((d.get("choices") or [{}])[0]).get("delta") or {}
+            for kind, piece in (("thinking", delta.get("reasoning")), ("text", delta.get("content"))):
+                if piece:
+                    got[kind] += piece
+                    if heard:
+                        await heard(kind, got[kind])
+        return got["text"]
 
     @classmethod
     async def models(cls) -> list[dict]:

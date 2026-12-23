@@ -2,8 +2,11 @@ import { Fragment, ReactNode } from "react";
 
 export type Refs = Record<string, { node?: string; url?: string; title: string }>;
 
-/** Markdown minimal (titres, listes, gras, code) et numéros de source cliquables. Construit des éléments React, jamais de HTML brut. */
+/** Markdown minimal (titres, listes, gras, code) et numéros de source cliquables. Construit des éléments React, jamais de HTML brut.
+ *  Une adresse écrite par l'IA n'est cliquable que si c'est exactement celle d'une source vérifiée par le moteur : une page piégée
+ *  pourrait sinon lui faire écrire un lien qui emporte des données de l'enquête. */
 export function RichText({ text, refs = {}, onNode }: { text: string; refs?: Refs; onNode?: (id: string) => void }) {
+  const known = new Set(Object.values(refs).map((r) => r.url).filter(Boolean));
   const cite = (key: string, k: number): ReactNode => {
     const r = refs[key];
     if (r?.node && onNode) return <button key={k} className="cite" title={r.title} onClick={() => onNode(r.node!)}>{key}</button>;
@@ -13,7 +16,7 @@ export function RichText({ text, refs = {}, onNode }: { text: string; refs?: Ref
   const inline = (s: string): ReactNode[] => s.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^[\]]*\]|https?:\/\/[^\s<>"')\]]+)/g).map((p, k) => {
     if (/^\*\*.+\*\*$/.test(p)) return <b key={k}>{inline(p.slice(2, -2))}</b>;
     if (/^`.+`$/.test(p)) return <code key={k}>{p.slice(1, -1)}</code>;
-    if (/^https?:\/\//.test(p)) return <a key={k} href={p} target="_blank" rel="noreferrer">{p}</a>;
+    if (known.has(p)) return <a key={k} href={p} target="_blank" rel="noreferrer">{p}</a>;
     if (p.startsWith("[")) return <Fragment key={k}>{p.split(/(\b[CRP]\d+\b)/g).map((x, j) => (/^[CRP]\d+$/.test(x) ? cite(x, j) : x))}</Fragment>;
     return p;
   });
