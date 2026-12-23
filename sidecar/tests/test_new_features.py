@@ -106,7 +106,7 @@ async def test_chat_searches_then_answers_with_suggestion(monkeypatch):
         return fake
     monkeypatch.setattr(ai, "get_provider", get)
     api = Api(Store(":memory:"), registry())
-    c = await api.case_create("t")
+    c = await api.case_create("Groupe Airbus")
     out = await api.chat([{"role": "user", "content": "Que sait-on d'Airbus ?"}], c["id"])
     assert out["reply"].startswith("Airbus SE") and out["steps"][0]["tool"] == "search"
     assert len(out["suggestions"]) == 1 and out["suggestions"][0]["item"]["uid"]

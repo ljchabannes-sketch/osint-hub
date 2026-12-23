@@ -27,9 +27,8 @@ from .policy import check_query
 MAX_TOOL_STEPS = 10
 MAX_ACTIONS = 4   # outils lancés en même temps à une étape
 # étapes, durée au-delà de laquelle l'IA conclut, effort de raisonnement, attente par source, attente par registre
-QUICK = {"steps": 3, "seconds": 90, "effort": "low", "wait": 4, "pivot_wait": 10}
-DEEP = {"steps": MAX_TOOL_STEPS, "seconds": 420, "effort": "high", "wait": 10, "pivot_wait": 25}
-TOOL_TIMEOUT = 60
+QUICK = {"steps": 3, "seconds": 90, "effort": "low", "wait": 4, "pivot_wait": 10, "tool": 12}
+DEEP = {"steps": MAX_TOOL_STEPS, "seconds": 420, "effort": "high", "wait": 10, "pivot_wait": 25, "tool": 60}
 
 SYSTEM = ai.EXPERT + """
 Tâche : tu es l'assistante d'enquête d'OSINT Hub. Tu réponds en français et tu mènes l'enquête toi-même : n'attends pas qu'on te \
@@ -147,9 +146,36 @@ def _personal(url: str) -> bool:
         redact(part) != part for part in (plain, *re.split(r"[/?&=#:;,]", plain)))
 
 
+MAP_WORDS = re.compile(r"\b(?:cartes?|dossiers?|liens|entit[ée]s?)\b|\bC\d+\b", re.I)
+OPENERS = {"quel", "quelle", "quels", "quelles", "que", "qui", "quoi", "où", "ou", "comment", "pourquoi", "combien", "est", "fais", "fait", "trouve",
+           "cherche", "recherche", "donne", "liste", "explique", "analyse", "compare", "enquête", "vérifie", "regarde", "dis", "et", "je", "il", "elle",
+           "le", "la", "les", "un", "une", "des", "peux", "siren", "siret", "lei", "osint", "ia", "ok", "oui", "non", "merci"}
+
+
+def _subjects(text: str) -> set[str]:
+    """Ce dont parle une question : domaines, identifiants, noms propres. Vide si elle ne nomme rien."""
+    found = set(re.findall(r"(?:[a-z0-9-]+\.)+[a-z]{2,24}|\bcve-\d+-\d+|\b\d{9,14}\b", text.lower()))
+    rest = re.sub(r"https?://\S+|(?:[\w-]+\.)+[a-zA-Z]{2,24}", " ", text)
+    return {x.removeprefix("www.") for x in found} | {
+        w.lower() for w in re.findall(r"[^\W\d_][\w-]+", rest) if w[0].isupper() and w.lower() not in OPENERS}
+
+
+def concerns(case: dict, messages: list[dict]) -> bool:
+    """La question porte-t-elle sur la carte ouverte ? Sinon l'IA y chercherait des liens qui n'existent pas.
+    Une question qui ne nomme rien (« et ses filiales ? ») suit le sujet du message précédent."""
+    asked = [m["content"] for m in reversed(messages) if m["role"] == "user"]
+    if asked and MAP_WORDS.search(asked[0]):
+        return True
+    subjects = next((s for s in map(_subjects, asked) if s), None)
+    if not subjects:
+        return True
+    hay = " ".join([case["name"], *(f"{n['label']} {n.get('snippet') or ''} {n.get('url') or ''} {n.get('note') or ''}" for n in case["nodes"])]).lower()
+    return any(re.search(rf"(?<!\w){re.escape(s)}(?!\w)", hay) for s in subjects)
+
+
 def case_context(case: dict | None, max_nodes: int = 120) -> str:
     if not case:
-        return "Aucune carte ouverte."
+        return "Aucune carte à prendre en compte : ne compare la question à aucun autre sujet."
     nodes = [n for n in case["nodes"]][:max_nodes]
     idx = {n["id"]: k + 1 for k, n in enumerate(nodes)}
     lines = [f"Carte ouverte : « {case['name']} » ({len(case['nodes'])} entités, {len(case['edges'])} liens)."]
@@ -196,6 +222,9 @@ async def chat(api, messages: list[dict], case_id: str | None = None, stream_id:
             case = api.cases.get(case_id)
         except KeyError:
             case = None
+    ignored = None
+    if case and not concerns(case, messages):
+        ignored, case = case["name"], None
     history = "\n".join(f"{'Utilisateur' if m['role'] == 'user' else 'Assistant'} : {m['content']}"
                         for m in messages[-12:])
     mode = DEEP if deep else QUICK
@@ -242,11 +271,14 @@ async def chat(api, messages: list[dict], case_id: str | None = None, stream_id:
         try:
             if tool not in ("links", "expand", "read_page") and not check_query(arg).allowed:
                 raise Refused("hors périmètre")
-            text, info["count"] = await asyncio.wait_for(getattr(run, tool)(arg), TOOL_TIMEOUT)
+            text, info["count"] = await asyncio.wait_for(getattr(run, tool)(arg), mode["tool"])
             return f"[{tool} « {arg} »]\n{text}"
         except Refused as e:
             info["refused"] = True
             return f"[{tool} « {arg} » refusé : {e}]"
+        except TimeoutError:
+            info["error"] = "trop lent"
+            return f"[{tool} « {arg} » : n'a pas répondu à temps.]"
         except Exception as e:  # noqa: BLE001  un outil en panne n'arrête pas l'enquête
             info["error"] = str(e)[:200] or type(e).__name__
             return f"[{tool} « {arg} » en échec : {str(e) or type(e).__name__}]"
@@ -331,6 +363,7 @@ async def chat(api, messages: list[dict], case_id: str | None = None, stream_id:
         sugg.append(s)
     api.store.audit("chat", last, [f"{st['tool']}:{st['query']}" for st in steps], len(results), "ok")
     reply = re.sub(r"(\[[^\[\]]{1,60}\])(?:\s*\1)+", r"\1", (out.get("reply") or "").strip() or draft)  # même source répétée
+    reply = re.sub(r"\s*\[(?:find_links|add_to_map|read_page|explore|expand|exploited|search|watch|links|memory|domain)\]", "", reply)  # noms d'outils recopiés
     reply = check_refs(reply, len(case["nodes"][:MAX_NODES]) if case else 0, len(results), len(run.pages))
     sources = [f"[R{k}] {results[k - 1]['title']} — {results[k - 1]['url']}" for k in cited(reply, "R")]
     sources += [f"[P{k}] {run.pages[k - 1]}" for k in cited(reply, "P")]
@@ -343,7 +376,8 @@ async def chat(api, messages: list[dict], case_id: str | None = None, stream_id:
     if sources:
         reply += "\n\nSources :\n" + "\n".join(sources)
     return {"reply": reply or "(pas de réponse)", "steps": steps, "suggestions": sugg,
-            "provider": provider.name, "results": results, "refs": refs}
+            "provider": provider.name, "results": results, "refs": refs,
+            "map": case["name"] if case else None, "map_ignored": ignored}
 
 
 MAX_NODES = 120
@@ -541,7 +575,8 @@ class _Run:
             parts.append("Protections : " + ", ".join(f"{x['check']} {x['state']} ({x['value'][:80]})" for x in mail["items"]))
         if not parts:
             raise RuntimeError("services DNS et RDAP indisponibles")
-        return redact("\n".join(parts)), len(parts)
+        self.pages.append(f"https://rdap.org/domain/{d}")  # source citable, consultable par l'utilisateur
+        return f"[P{len(self.pages)}] Données techniques de {d}\n" + redact("\n".join(parts)), len(parts)
 
     async def exploited(self, q: str) -> tuple[str, int]:
         from . import live

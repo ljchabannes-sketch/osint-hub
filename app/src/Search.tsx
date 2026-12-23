@@ -12,7 +12,7 @@ const TYPES: Record<string, string> = {
 const REL: Record<string, string> = { official: "Officiel", community: "Communautaire", unverified: "Non vérifié" };
 const PERIODS: Record<string, number | null> = { "Toutes dates": null, "7 jours": 7, "30 jours": 30, "1 an": 365, "5 ans": 1825 };
 const COUNTRIES = ["", "FR", "DE", "BE", "ES", "IT", "NL", "GB", "US", "CH", "LU", "PL", "PT", "IE"];
-const EXAMPLES = ["Airbus", "anthropic.com", "maintenance aéronefs", "cybersécurité hôpital"];
+const EXAMPLES = ["Airbus", "data.gouv.fr", "maintenance aéronefs", "cybersécurité hôpital"];
 
 type Sort = "relevance" | "date";
 

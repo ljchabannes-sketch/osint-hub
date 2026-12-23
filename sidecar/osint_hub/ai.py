@@ -41,7 +41,17 @@ class Prompt(str):
         return p
 
 
-LOOP = re.compile(r"(.{3,60}?)\1{7,}$", re.S)  # un petit modèle qui répète sans fin le même morceau
+def cut_loop(text: str) -> str | None:
+    """Un petit modèle peut répéter sans fin le même morceau : renvoie le texte sans les répétitions, ou None si tout va bien.
+    Un morceau court doit revenir 8 fois, une phrase entière 4 fois."""
+    for size in range(3, min(400, len(text) // 4) + 1):
+        unit = text[-size:]
+        times = 8 if size < 30 else 4
+        if text[-2 * size:-size] == unit and text.endswith(unit * times) and any(c.isalnum() for c in unit):
+            while text.endswith(unit * 2):
+                text = text[:-size]
+            return text
+    return text.rstrip() if len(text) > 300 and not text[-300:].strip() else None
 
 
 EXPERT = """Tu es une analyste OSINT de très haut niveau : enquêtes sur des sociétés, montages capitalistiques, marchés \
@@ -105,7 +115,7 @@ class OllamaProvider(Provider):
         async with httpx.AsyncClient(timeout=600) as c:
             async with c.stream("POST", f"{OLLAMA_URL}/api/chat", json={
                     "model": self.model, "stream": True, "format": schema or None, "keep_alive": "15m",
-                    "options": {"temperature": 0.2, "num_ctx": ctx, "num_predict": 4000},
+                    "options": {"temperature": 0.2, "num_ctx": ctx, "num_predict": 1500 if EFFORT.get() == "low" else 4000},
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}) as r:
                 r.raise_for_status()
                 async for line in r.aiter_lines():
@@ -117,8 +127,8 @@ class OllamaProvider(Provider):
                     text += (d.get("message") or {}).get("content") or ""
                     if heard:
                         await heard("text", text)
-                    if m := LOOP.search(text[-500:]):
-                        return text[:len(text) - len(m[0])] + m[1]  # coupé : la suite n'aurait été que répétition
+                    if (short := cut_loop(text)) is not None:
+                        return short  # la suite n'aurait été que répétition
         return text
 
     async def warm(self, system: str) -> None:
@@ -235,6 +245,8 @@ class OpenRouterProvider(Provider):
                     got[kind] += piece
                     if heard:
                         await heard(kind, got[kind])
+                    if kind == "text" and (short := cut_loop(got["text"])) is not None:
+                        return short
         return got["text"]
 
     @classmethod

@@ -325,6 +325,55 @@ async def test_quick_mode_concludes_when_the_model_repeats_itself(monkeypatch):
     assert len(out["steps"]) == 1 and "réponds maintenant" in fake.prompts[2] and out["reply"].startswith("Rien.")
 
 
+def test_loops_are_cut_whatever_their_length():
+    for unit in ("[R2] ", " [watch] aiindexs.com pour toute nouvelle information pertinente.", "Une phrase bien plus longue, " * 1 + "x" * 250 + ". "):
+        text, cut = "Début utile. ", None
+        for _ in range(12):
+            for k in range(0, len(unit), 4):
+                text += unit[k:k + 4]
+                cut = cut or ai.cut_loop(text)
+        assert cut and cut.startswith("Début utile.") and len(cut) < 13 + 2.1 * len(unit), unit[:20]
+    ok = json.dumps({"decisions": [{"i": k, "keep": True, "expand": False} for k in range(60)]}, indent=2)
+    assert not any(ai.cut_loop(ok[:k]) for k in range(len(ok))) and ai.cut_loop("| --- | --- | --- | --- | --- | --- | --- | --- | --- |") is None
+
+
+async def test_unrelated_open_map_is_not_used(monkeypatch):
+    fake = BySchema(chat=[_turn(reply="Rien. [watch] [find_links]")] * 9)
+
+    async def get(*a, **k):
+        return fake
+    monkeypatch.setattr(ai, "get_provider", get)
+    api = Api(Store(":memory:"), {})
+    c = await api.case_create("Exploration : anthropic.com")
+    api.cases.save(c["id"], [node("w:9", "domain", "portal.anthropic.com", "wayback", "")], [])
+
+    async def used(*texts):
+        out = await api.chat([{"role": "user", "content": t} for t in texts], c["id"])
+        assert ("anthropic" in fake.prompts[-1].split("Conversation :")[0]) == bool(out["map"]) and "[watch]" not in out["reply"]
+        return bool(out["map"])
+    assert not await used("fait une recherche rapide sur le site aiindexs.com")
+    assert not await used("Quel est le SIREN de Airbus Helicopters ?")
+    assert not await used("Que sait-on d'Airbus ?", "et ses filiales ?")
+    assert await used("Que sait-on d'Anthropic ?") and await used("qui gère portal.anthropic.com ?")
+    assert await used("Enquête à fond sur la carte ouverte") and await used("Quels liens restent à vérifier ?")
+    assert await used("que manque-t-il pour conclure ?") and await used("Compare Airbus aux entités du dossier")
+
+
+async def test_domain_data_can_be_cited(monkeypatch):
+    from osint_hub import live, tools
+
+    async def host(d):
+        return {"dns": {"A": ["192.0.2.1"]}, "hosts": []}
+
+    async def fail(d):
+        raise RuntimeError
+    monkeypatch.setattr(live, "host", host)
+    monkeypatch.setattr(live, "mail_security", fail)
+    monkeypatch.setattr(tools, "rdap", fail)
+    out, fake, _ = await _chat(monkeypatch, [_turn("domain", "alpha.example"), _turn(reply="Hébergé en 192.0.2.1 [P1].")])
+    assert out["refs"]["P1"]["url"] == "https://rdap.org/domain/alpha.example" and "[P1] Données techniques" in fake.prompts[1]
+
+
 async def test_expand_waits_for_results(monkeypatch):
     out, fake, _ = await _chat(monkeypatch, [_turn("expand", ref="R2"), _turn(reply="Rien.")])
     assert out["steps"] == [] and "n'existait pas encore" in fake.prompts[1]

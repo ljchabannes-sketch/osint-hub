@@ -42,6 +42,20 @@ export function ChatPanel({ open, onBusy, onExplore, onClose, onNode }: { open: 
   const pace = (d: boolean) => { setDeep(d); localStorage.setItem("chat-deep", d ? "1" : "0"); };
   useEffect(() => { onBusy(busy); }, [busy]);
   useEffect(() => { if (open) end.current?.scrollIntoView(); }, [open]);
+  // dossier transmis avec la question ; l'utilisateur peut choisir de l'ignorer
+  const [mapName, setMapName] = useState<string | null>(null);
+  const [useMap, setUseMap] = useState(true);
+  useEffect(() => {
+    let last = activeCase.get();
+    const read = () => {
+      const id = activeCase.get();
+      if (id !== last) { last = id; setUseMap(true); }
+      if (id) cases.get(id).then((c) => setMapName(c.name)).catch(() => setMapName(null)); else setMapName(null);
+    };
+    read();
+    window.addEventListener("active-case", read); window.addEventListener("case-changed", read);
+    return () => { window.removeEventListener("active-case", read); window.removeEventListener("case-changed", read); };
+  }, [open]);
   const job = useRef(""), warmed = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { sessionStorage.setItem("chat", JSON.stringify(turns.slice(-40))); end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, busy]);
@@ -62,7 +76,7 @@ export function ChatPanel({ open, onBusy, onExplore, onClose, onNode }: { open: 
     setTurns(next); setText(""); setLive(null); setSince(Date.now()); setBusy(true);
     job.current = crypto.randomUUID();
     try {
-      const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), activeCase.get(), job.current, thorough);
+      const out = await chatApi.send(next.map(({ role, content }) => ({ role, content })), useMap ? activeCase.get() : null, job.current, thorough);
       if (out.cancelled) { setTurns([...next, { role: "assistant", content: "Réponse arrêtée à votre demande." }]); return; }
       setTurns([...next, { role: "assistant", content: out.reply, out }]);
     } catch (x) {
@@ -84,7 +98,6 @@ export function ChatPanel({ open, onBusy, onExplore, onClose, onNode }: { open: 
     <aside className="chat" style={open ? undefined : { display: "none" }}>
       <div className="chat-head">
         <b>Assistant</b>
-        <span className="muted small">voit la carte ouverte</span>
         <span className="spacer" />
         <button className="link" onClick={() => { setTurns([]); setDone({}); }}>Effacer</button>
         <button className="link" onClick={onClose}>×</button>
@@ -108,6 +121,7 @@ export function ChatPanel({ open, onBusy, onExplore, onClose, onNode }: { open: 
               const key = `${k}-${j}`;
               return <button key={key} className="sugg" disabled={!!done[key]} onClick={() => apply(s, key)}>{s.label}{done[key] ? ` — ${done[key]}` : ""}</button>;
             })}
+            {t.out?.map_ignored && <div className="muted small">Dossier « {t.out.map_ignored} » non utilisé : la question porte sur un autre sujet.</div>}
             {t.out?.provider && <div className="muted small">{t.out.provider} · <button className="link" onClick={() => navigator.clipboard.writeText(t.content)}>Copier</button></div>}
           </div>
         ))}
@@ -118,6 +132,12 @@ export function ChatPanel({ open, onBusy, onExplore, onClose, onNode }: { open: 
         <button aria-pressed={!deep} title="Quelques recherches, réponse courte" onClick={() => pace(false)}>Rapide</button>
         <button aria-pressed={deep} title="Enquête complète et recoupée, plusieurs minutes possibles" onClick={() => pace(true)}>Approfondi</button>
       </div>
+      {mapName && (
+        <div className="usemap">
+          <span className={useMap ? "" : "off"} title={useMap ? "Pris en compte si votre question le concerne" : "Ignoré par l'assistant"}>Dossier : {mapName}</span>
+          <button className="link" aria-pressed={!useMap} onClick={() => setUseMap(!useMap)}>{useMap ? "Ignorer" : "Utiliser"}</button>
+        </div>
+      )}
       <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea rows={2} value={text} onFocus={() => { if (!warmed.current && !busy) { warmed.current = true; chatApi.warm().catch(() => {}); } }} placeholder="Votre question…" onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />

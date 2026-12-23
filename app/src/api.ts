@@ -63,7 +63,7 @@ export const saveCsv = (name: string, rows: (string | null)[][]) => rpc<string>(
 /** Dossier actif, partagé entre la recherche (« Ajouter à la carte ») et la carte. */
 export const activeCase = {
   get: () => localStorage.getItem("activeCase"),
-  set: (id: string) => localStorage.setItem("activeCase", id),
+  set: (id: string) => { localStorage.setItem("activeCase", id); window.dispatchEvent(new Event("active-case")); },
   async ensure(): Promise<string> {
     const id = this.get();
     const list = await cases.list();
@@ -131,7 +131,7 @@ export type ChatMsg = { role: "user" | "assistant"; content: string };
 export type ChatSuggestion = { type: "explore" | "add_to_map" | "find_links" | "watch"; label: string; query: string; ref: string; item?: Item };
 export type ChatStep = { tool: string; query: string; count: number; purpose?: string; refused?: boolean; error?: string; running?: boolean; detail?: string; seconds?: number };
 export type ChatLive = { stream_id: string; steps: ChatStep[]; phase: string; thought: string; draft: string };
-export type ChatOut = { cancelled?: boolean; refs?: Record<string, { node?: string; url?: string; title: string }>; reply: string; steps: ChatStep[]; suggestions: ChatSuggestion[]; provider: string | null; results: Item[] };
+export type ChatOut = { cancelled?: boolean; map?: string | null; map_ignored?: string | null; refs?: Record<string, { node?: string; url?: string; title: string }>; reply: string; steps: ChatStep[]; suggestions: ChatSuggestion[]; provider: string | null; results: Item[] };
 export const chatApi = { warm: () => rpc<boolean>("chat_warm"), send: (messages: ChatMsg[], case_id: string | null, stream_id: string, deep: boolean) => rpc<ChatOut>("chat", { messages, case_id, stream_id, deep }) };
 /** Signale aux vues qu'un dossier a été modifié ailleurs (chat, surveillance). */
 export const caseChanged = (id: string) => window.dispatchEvent(new CustomEvent("case-changed", { detail: id }));
