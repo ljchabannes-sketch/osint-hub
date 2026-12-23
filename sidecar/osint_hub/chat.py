@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from urllib.parse import unquote, unquote_plus
 
 from . import ai
 from .policy import check_query
@@ -73,12 +74,24 @@ SCHEMA = {
 }
 
 MAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
-PHONE = re.compile(r"(?<![\d/.-])(?:\+\d{1,3}[ .]?|0)\d(?:[ .]?\d{2}){4}(?!\d)")
+PHONE = re.compile(
+    r"(?<![\w/.-])(?!\d{1,2}[.-]\d{1,2}[.-]\d{4}\b)(?:"          # ni date, ni morceau d'identifiant
+    r"(?:\+|00)[ .-]?\d{1,3}(?:[ .()-]{0,3}\d){7,12}"              # international, dont +33 (0)6…
+    r"|\(?0\d{0,4}\)?(?:[ .()-]{0,2}\d){6,9}"                      # national : 06-12-34-56-78, (020) 7946 0958
+    r"|\(\d{3}\)[ .-]?\d{3}[ .-]\d{4}|\d{3}[.-]\d{3}[.-]\d{4}"   # Amérique du Nord
+    r")(?![\w-])")
 
 
 def redact(text: str) -> str:
     """Les coordonnées personnelles croisées sur une page n'ont pas à être transmises à l'IA."""
     return PHONE.sub("[téléphone masqué]", MAIL.sub("[e-mail masqué]", text))
+
+
+def _personal(url: str) -> bool:
+    """Lien qui contient un e-mail ou un téléphone, même encodé (une ou deux fois)."""
+    plain = unquote_plus(unquote_plus(url))
+    return url.lower().startswith(("mailto:", "tel:")) or any(
+        redact(part) != part for part in (plain, *re.split(r"[/?&=#:;,]", plain)))
 
 
 def case_context(case: dict | None, max_nodes: int = 120) -> str:
@@ -244,6 +257,7 @@ class _Run:
         self.reader = None
         # uniquement du contenu qui ne vient pas de l'IA
         self.seen: set[str] = set()
+        self.asked: list[str] = []  # requêtes écrites par l'IA : une source peut les recopier dans ses résultats
         for n in self.nodes:
             self._see(n.get("url"), n.get("label"), n.get("snippet"))
         for m in messages:
@@ -253,9 +267,15 @@ class _Run:
     def _see(self, *texts) -> None:
         for t in texts:
             for u in re.findall(r"https?://[^\s<>\"')\]]+", str(t or "")):
-                self.seen.add(u.rstrip(".,;/"))
+                self._allow(u.rstrip(".,;/"))
             for d in re.findall(r"(?<![\w.@-])(?:[a-z0-9-]+\.)+[a-z]{2,24}(?![\w-])", str(t or "").lower()):
-                self.seen.add(d.removeprefix("www."))
+                self._allow(d.removeprefix("www."))
+
+    def _allow(self, address: str) -> None:
+        """Une adresse que l'IA a elle-même écrite dans une requête ne devient pas « vue » parce qu'une source la répète."""
+        bare = unquote(address).lower().split("://", 1)[-1].removeprefix("www.").rstrip("/")
+        if not any(bare in q or any(t in bare for t in q.split() if "/" in t.split("://", 1)[-1]) for q in self.asked):
+            self.seen.add(address)
 
     async def close(self) -> None:
         if self.reader:
@@ -274,6 +294,7 @@ class _Run:
         return "\n".join(lines) or "aucun résultat"
 
     async def search(self, q: str) -> tuple[str, int]:
+        self.asked.append(unquote(q).lower())
         r = await self.api.engine.search(q, limit=12)
         errs = f"Sources en erreur : {', '.join(r.errors)}.\n" if r.errors else ""
         return errs + self._add([i.to_dict() for i in r.items]), len(r.items)
@@ -315,9 +336,10 @@ class _Run:
             return "page inaccessible, ou lecture automatique interdite par le site", 0
         self.pages.append(page["url"])
         self._see(*page["links"], *page["domains"])
-        links = [x for x in page["links"] if x.startswith("http")][:25]
-        return (f"[P{len(self.pages)}] {page['title'][:200]} — {page['url']}\n{redact(page['text'][:7000])}\n"
-                f"Domaines cités : {', '.join(page['domains'][:40])}\nLiens : {' '.join(links)}"), 1
+        links = [x for x in page["links"] if x.startswith("http") and not _personal(x)][:25]
+        address = "(adresse masquée)" if _personal(page["url"]) else page["url"]
+        return (f"[P{len(self.pages)}] {redact(page['title'][:200])} — {address}\n{redact(page['text'][:7000])}\n"
+                f"Domaines cités : {redact(', '.join(page['domains'][:40]))}\nLiens : {' '.join(links)}"), 1
 
     async def domain(self, d: str) -> tuple[str, int]:
         from . import live, tools
@@ -336,7 +358,7 @@ class _Run:
             parts.append("Protections : " + ", ".join(f"{x['check']} {x['state']} ({x['value'][:80]})" for x in mail["items"]))
         if not parts:
             raise RuntimeError("services DNS et RDAP indisponibles")
-        return "\n".join(parts), len(parts)
+        return redact("\n".join(parts)), len(parts)
 
     async def exploited(self, q: str) -> tuple[str, int]:
         from . import live

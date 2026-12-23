@@ -7,7 +7,7 @@ from __future__ import annotations
 import ast
 import os
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from ..models import ConnectorMeta, Item
 from .base import Connector
@@ -117,7 +117,8 @@ class Wayback(Connector):
                                     "collapse": "timestamp:4", "filter": "statuscode:200", "limit": 400})
         rows = r.json()[1:] if r.text.strip() else []
         rows = rows[-limit:][::-1]  # une capture par an, la plus récente d'abord
-        return [Item(source="wayback", source_id=f"{q}@{ts}", title=f"{q} archivé le {ts[:4]}-{ts[4:6]}-{ts[6:8]}",
+        # titre tiré de l'adresse renvoyée par l'archive, jamais de la requête (peut venir de l'IA)
+        return [Item(source="wayback", source_id=f"{q}@{ts}", title=f"{urlsplit(orig).hostname or 'Page'} archivé le {ts[:4]}-{ts[4:6]}-{ts[6:8]}",
                      url=f"https://web.archive.org/web/{ts}/{orig}", entity_type="archive",
                      snippet=f"Capture Internet Archive de {orig}", date=f"{ts[:4]}-{ts[4:6]}-{ts[6:8]}")
                 for ts, orig, _ in rows]

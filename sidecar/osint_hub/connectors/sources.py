@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from urllib.parse import quote
 
 from ..models import ConnectorMeta, Item
@@ -125,6 +126,11 @@ class Ted(Connector):
         return out
 
 
+# nom d'hôte seul (ou IPv4) : ni schéma, ni chemin, ni paramètres
+HOSTNAME = re.compile(r"(?=.{4,253}$)(?:(?!-)[^\W_](?:[\w-]{0,61}[^\W_])?\.)+(?:[^\W\d_]{2,63}|xn--[a-z0-9-]{2,59})"
+                      r"|(?:\d{1,3}\.){3}\d{1,3}", re.I)
+
+
 class CrtSh(Connector):
     meta = ConnectorMeta(
         name="crtsh", label="crt.sh (Certificate Transparency)", homepage="https://crt.sh",
@@ -133,8 +139,7 @@ class CrtSh(Connector):
 
     @staticmethod
     def looks_like_domain(q: str) -> bool:
-        q = q.strip().lstrip("*.%")
-        return "." in q and " " not in q and len(q) < 254
+        return bool(HOSTNAME.fullmatch(q.strip().lstrip("*.%")))
 
     async def search_live(self, query: str, limit: int = 20) -> list[Item]:
         if not self.looks_like_domain(query):
