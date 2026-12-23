@@ -174,7 +174,7 @@ class WebReader:
         r, raw = got
         if r.status_code >= 400 or "html" not in r.headers.get("content-type", "html"):
             return None
-        links = [u for h in re.findall(r'href=["\']([^"\'#]+)', raw, re.I) if (u := _join(str(r.url), h))]
+        links = [u for h in re.findall(r'href=["\']([^"\'#]+)', raw, re.I) if len(h) <= 2048 and (u := _join(str(r.url), h))]
         title = html.unescape((re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S) or [None, ""])[1]).strip()
         body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
         text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", body)).split())

@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import respx
 
 from osint_hub import ai
@@ -81,3 +82,29 @@ async def test_openrouter_sends_schema_and_key():
     body = json.loads(req.content)
     assert out == {"decisions": []} and req.headers["Authorization"] == "Bearer sk-or-test"
     assert body["model"] == "mistralai/mistral-large" and body["response_format"]["type"] == "json_schema"
+
+
+@respx.mock
+async def test_openrouter_catalog_splits_free_and_paid():
+    def m(i, pin, pout, created=1, params=("structured_outputs",), out=("text",)):
+        return {"id": i, "name": i, "created": created, "context_length": 1000, "supported_parameters": list(params),
+                "architecture": {"output_modalities": list(out)}, "pricing": {"prompt": pin, "completion": pout}}
+    respx.get("https://openrouter.ai/api/v1/models").respond(json={"data": [
+        m("a/old", "0.000002", "0.00001"), m("a/new", "0.000001", "0.000002", 5), m("a/x:free", "0", "0"), m("openrouter/auto", "-1", "-1"),
+        m("~a/latest", "0", "0"), m("a/new:batch", "0", "0"), m("a/son", "0", "0", out=("text", "audio")), m("a/sans-schema:free", "0", "0", params=())]})
+    got = await ai.OpenRouterProvider.models()
+    assert [x["id"] for x in got] == ["a/x:free", "a/new", "a/old", "openrouter/auto"]
+    assert [x["free"] for x in got] == [True, False, False, False]
+    assert got[2]["in"] == 2 and got[2]["out"] == 10 and got[3]["in"] is None
+
+
+@respx.mock
+async def test_openrouter_rate_limit_is_retried_once_then_explained():
+    import pytest
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    route = respx.post(url)
+    route.side_effect = [httpx.Response(429, headers={"retry-after": "0"}), httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})]
+    assert await ai.OpenRouterProvider("k", "a/x:free").complete("s", "p") == "ok"
+    route.side_effect = [httpx.Response(429, headers={"retry-after": "3600"})]
+    with pytest.raises(RuntimeError, match="modèles gratuits"):
+        await ai.OpenRouterProvider("k", "a/x:free").complete("s", "p")

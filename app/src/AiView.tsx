@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { aiApi, AiStatus } from "./api";
+import { aiApi, AiStatus, OrModel } from "./api";
 
 const PROVIDERS: Record<string, string> = {
   auto: "Automatique (Claude → OpenRouter → Ollama)",
@@ -8,8 +8,37 @@ const PROVIDERS: Record<string, string> = {
   ollama: "Ollama (local, hors ligne)",
   none: "Aucune IA (tri par règles, pas de synthèse)",
 };
-// suggestions seulement : n'importe quel identifiant de modèle OpenRouter peut être saisi
-const OR_MODELS = ["openrouter/auto", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-4o-mini", "mistralai/mistral-large", "meta-llama/llama-3.3-70b-instruct"];
+const usd = (n: number | null) => (n == null ? "variable" : `${n.toLocaleString("fr-FR", { maximumFractionDigits: 3 })} $`);
+
+/** Catalogue OpenRouter en direct : deux listes, gratuits et payants. */
+function ModelPicker({ models, value, onPick }: { models: OrModel[]; value: string; onPick: (id: string) => void }) {
+  const [tab, setTab] = useState<"free" | "paid">(models.find((m) => m.id === value)?.free ? "free" : "paid");
+  const [q, setQ] = useState("");
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const pool = models.filter((m) => m.free === (tab === "free"));
+  const shown = pool.filter((m) => words.every((w) => `${m.id} ${m.name}`.toLowerCase().includes(w)));
+  return (
+    <div className="models">
+      <div className="row">
+        <button aria-pressed={tab === "free"} className={tab === "free" ? "primary" : ""} onClick={() => setTab("free")}>Gratuits ({models.filter((m) => m.free).length})</button>
+        <button aria-pressed={tab === "paid"} className={tab === "paid" ? "primary" : ""} onClick={() => setTab("paid")}>Payants ({models.filter((m) => !m.free).length})</button>
+        <input aria-label="Filtrer les modèles" placeholder="Filtrer : claude, mistral, qwen…" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <p className="muted">{tab === "free"
+        ? "Sans frais, mais avec un quota (50 requêtes par jour, ou 1000 si vous avez déjà acheté au moins 10 crédits) : une enquête en utilise une dizaine ou plus. Souvent moins fiables. Certains fournisseurs gratuits peuvent conserver ou réutiliser ce que vous envoyez : évitez-les pour une enquête sensible."
+        : "Facturés par OpenRouter sur votre crédit. Prix par million de jetons : ce que vous envoyez / ce que le modèle écrit."}</p>
+      <div className="modellist" role="listbox" aria-label="Modèles OpenRouter">
+        {shown.map((m) => (
+          <button key={m.id} role="option" aria-selected={m.id === value} className={m.id === value ? "on" : ""} onClick={() => onPick(m.id)}>
+            <span>{m.name}<small>{m.id}</small></span>
+            <span className="muted">{m.free ? "gratuit" : `${usd(m.in)} / ${usd(m.out)}`}</span>
+          </button>
+        ))}
+        {shown.length === 0 && <p className="muted">Aucun modèle ne correspond.</p>}
+      </div>
+    </div>
+  );
+}
 
 export function AiView() {
   const [st, setSt] = useState<AiStatus | null>(null);
@@ -18,6 +47,8 @@ export function AiView() {
   const [firms, setFirms] = useState("");
   const [orModel, setOrModel] = useState("");
   const [orInfo, setOrInfo] = useState<Awaited<ReturnType<typeof aiApi.openrouterKey>>>(null);
+  const [orModels, setOrModels] = useState<OrModel[] | null>(null);
+  const [orErr, setOrErr] = useState("");
   const [test, setTest] = useState<{ ok: boolean; provider: string | null; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -30,6 +61,17 @@ export function AiView() {
   };
   useEffect(() => { reload(); }, []);
 
+  async function loadModels() {
+    setBusy(true); setOrErr("");
+    try { setOrModels(await aiApi.openrouterModels()); }
+    catch (e) { setOrErr(`Liste indisponible : ${String(e)}`); }
+    finally { setBusy(false); }
+  }
+  async function saveModel(id: string) {
+    if (!id.trim()) return;
+    const s = await aiApi.set({ openrouter_model: id });
+    setSt(s); setOrModel(s.settings.openrouter_model); setMsg(`Modèle enregistré : ${s.settings.openrouter_model}`);
+  }
   async function saveKey(name: string, value: string, clear: () => void) {
     if (!value.trim()) return;
     await aiApi.setKey(name, value.trim());
@@ -79,15 +121,18 @@ export function AiView() {
             {orInfo.label ? `« ${orInfo.label} » · ` : ""}consommé : {orInfo.usage?.toFixed(2) ?? "?"} $
             {orInfo.limit != null ? ` · limite ${orInfo.limit} $ · reste ${orInfo.limit_remaining?.toFixed(2)} $` : " · sans limite"}
             {orInfo.is_free_tier ? " · offre gratuite" : ""}
+            {orInfo.free_model_daily_requests ? ` · modèles gratuits : ${orInfo.free_model_daily_requests.remaining} requêtes restantes aujourd'hui sur ${orInfo.free_model_daily_requests.limit}` : ""}
           </p>
         )}
         <div className="row">
           <span>Modèle</span>
-          <input list="or-models" value={orModel} onChange={(e) => setOrModel(e.target.value)} style={{ minWidth: 320 }} />
-          <datalist id="or-models">{OR_MODELS.map((m) => <option key={m} value={m} />)}</datalist>
-          <button onClick={() => aiApi.set({ openrouter_model: orModel }).then((s) => { setSt(s); setMsg("Modèle enregistré."); })}>Enregistrer</button>
+          <input aria-label="Identifiant du modèle OpenRouter" value={orModel} onChange={(e) => setOrModel(e.target.value)} style={{ minWidth: 320 }} />
+          <button onClick={() => saveModel(orModel)}>Enregistrer</button>
           {st.keys.openrouter && <button disabled={busy} onClick={() => runTest("openrouter")}>Tester OpenRouter</button>}
+          {!orModels && <button disabled={busy} onClick={loadModels}>Voir les modèles gratuits et payants</button>}
         </div>
+        {orErr && <p className="error">{orErr}</p>}
+        {orModels && <ModelPicker models={orModels} value={st.settings.openrouter_model} onPick={saveModel} />}
       </section>
 
       <section className="card">

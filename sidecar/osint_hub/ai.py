@@ -6,6 +6,7 @@ une entité de la carte. Elle ne déclenche que des lectures, jamais une écritu
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from abc import ABC, abstractmethod
@@ -133,11 +134,50 @@ class OpenRouterProvider(Provider):
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "result", "strict": True, "schema": schema}}
         async with httpx.AsyncClient(timeout=600) as c:
-            r = await c.post(f"{self.URL}/chat/completions", json=body, headers={
-                "Authorization": f"Bearer {self.key}", "X-Title": "OSINT Hub"})
+            for attempt in range(2):
+                r = await c.post(f"{self.URL}/chat/completions", json=body, headers={
+                    "Authorization": f"Bearer {self.key}", "X-Title": "OSINT Hub"})
+                wait = r.headers.get("retry-after", "5")
+                if r.status_code != 429 or attempt or not wait.isdigit() or int(wait) > 30:
+                    break
+                await asyncio.sleep(int(wait))  # limite par minute, fréquente sur les modèles gratuits
+            if r.status_code == 429:
+                raise RuntimeError("OpenRouter 429 : limite atteinte. Les modèles gratuits ont un quota par minute et par jour ; "
+                                   "réessayez plus tard ou choisissez un modèle payant dans « IA et clés ».")
+            if r.status_code == 402:
+                raise RuntimeError("OpenRouter 402 : crédit insuffisant. Choisissez un modèle gratuit dans « IA et clés » ou rechargez "
+                                   "votre compte sur openrouter.ai.")
             if r.status_code >= 400:
                 raise RuntimeError(f"OpenRouter {r.status_code} : {r.text[:200]}")
-            return r.json()["choices"][0]["message"]["content"] or ""
+            data = r.json()
+            if not data.get("choices"):
+                raise RuntimeError(f"OpenRouter : {str((data.get('error') or {}).get('message') or 'réponse vide')[:200]}")
+            return data["choices"][0]["message"]["content"] or ""
+
+    @classmethod
+    async def models(cls) -> list[dict]:
+        """Catalogue public, sans clé : modèles de texte qui savent suivre un schéma JSON (l'application en dépend).
+        Prix en dollars par million de jetons ; None si variable. Gratuits d'abord, puis du plus récent au plus ancien."""
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = await c.get(f"{cls.URL}/models")
+            r.raise_for_status()
+
+        def price(v) -> float | None:
+            try:
+                return round(float(v) * 1e6, 4) if float(v) >= 0 else None
+            except (TypeError, ValueError):
+                return None
+        out = []
+        for m in r.json().get("data") or []:
+            mid, arch = str(m.get("id") or ""), m.get("architecture") or {}
+            if (not mid or mid.startswith("~") or mid.endswith(":batch") or arch.get("output_modalities") != ["text"]
+                    or "structured_outputs" not in (m.get("supported_parameters") or [])):
+                continue  # alias, traitement différé, image ou son, sans schéma JSON
+            p = m.get("pricing") or {}
+            pin, pout = price(p.get("prompt")), price(p.get("completion"))
+            out.append({"id": mid, "name": m.get("name") or mid, "context": m.get("context_length") or 0, "in": pin, "out": pout,
+                        "free": pin == 0 and pout == 0 and not float(p.get("request") or 0), "created": m.get("created") or 0})
+        return sorted(out, key=lambda m: (not m["free"], -m["created"]))
 
     @staticmethod
     async def key_info(api_key: str) -> dict:

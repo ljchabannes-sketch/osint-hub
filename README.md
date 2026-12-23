@@ -56,7 +56,7 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 ## IA
 
-Au choix, dans **IA et clés** : Claude (clé Anthropic), OpenRouter (une clé, de nombreux modèles), Ollama (local, hors ligne) ou aucune IA (tri par règles, pas de synthèse). Les appels partent directement de votre machine vers le fournisseur choisi : questions, contenu de la carte et résultats lus lui sont transmis. Avec Ollama, rien de cela n'est envoyé à une IA en ligne.
+Au choix, dans **IA et clés** : Claude (clé Anthropic), OpenRouter (une clé, modèles gratuits et payants avec leur prix, liste à jour), Ollama (local, hors ligne) ou aucune IA (tri par règles, pas de synthèse). Les appels partent directement de votre machine vers le fournisseur choisi : questions, contenu de la carte et résultats lus lui sont transmis. Avec Ollama, rien de cela n'est envoyé à une IA en ligne.
 
 Les enquêtes autonomes consomment nettement plus de jetons qu'une simple question. Un grand modèle raisonne beaucoup mieux qu'un petit modèle local.
 

@@ -233,6 +233,10 @@ class Api:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "provider": p.name, "message": str(e)[:300]}
 
+    async def openrouter_models(self):
+        from . import ai
+        return await ai.OpenRouterProvider.models()
+
     async def openrouter_key_info(self):
         from . import ai
         from .secrets import get_secret

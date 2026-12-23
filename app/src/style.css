@@ -269,3 +269,13 @@ table.mini td, table.mini th { padding: 4px 8px; }
 .memory.subject.changed { border-color: var(--accent); }
 .memory.subject ul { margin: 2px 0 0 18px; padding: 0; }
 .warn { color: #e0a458; }
+
+.models { display: grid; gap: 8px; margin-top: 10px; }
+.models p { margin: 0; }
+.modellist { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+.modellist button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+.modellist button:hover { background: var(--panel); }
+.modellist button.on { background: color-mix(in srgb, var(--accent) 22%, var(--card)); }
+.modellist small { display: block; color: var(--muted); }
+.modellist .muted { white-space: nowrap; }
+.modellist p { padding: 10px; }

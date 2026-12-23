@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+import unicodedata
+from itertools import islice
 from urllib.parse import unquote, unquote_plus
 
 from . import ai
@@ -73,7 +75,8 @@ SCHEMA = {
     },
 }
 
-MAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+MAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}")  # bornes : temps linéaire sur un texte hostile
+MAX_URL = 2048
 PHONE = re.compile(
     r"(?<![\w/.-])(?!\d{1,2}[.-]\d{1,2}[.-]\d{4}\b)(?:"          # ni date, ni morceau d'identifiant
     r"(?:\+|00)[ .-]?\d{1,3}(?:[ .()-]{0,3}\d){7,12}"              # international, dont +33 (0)6…
@@ -85,6 +88,11 @@ PHONE = re.compile(
 def redact(text: str) -> str:
     """Les coordonnées personnelles croisées sur une page n'ont pas à être transmises à l'IA."""
     return PHONE.sub("[téléphone masqué]", MAIL.sub("[e-mail masqué]", text))
+
+
+def _plain(text: str) -> str:
+    """Forme de comparaison : décodée, minuscule, caractères de compatibilité (dont le point pleine chasse) ramenés à l'ASCII."""
+    return unicodedata.normalize("NFKC", unquote(unquote(str(text)))).replace("\u3002", ".").replace("/?", "?").lower().strip()
 
 
 def _personal(url: str) -> bool:
@@ -257,12 +265,20 @@ class _Run:
         self.reader = None
         # uniquement du contenu qui ne vient pas de l'IA
         self.seen: set[str] = set()
-        self.asked: list[str] = []  # requêtes écrites par l'IA : une source peut les recopier dans ses résultats
+        # requêtes écrites par l'IA : une source peut les recopier dans ses résultats
+        self.asked: list[str] = []
+        self.asked_hosts: set[str] = set()
         for n in self.nodes:
             self._see(n.get("url"), n.get("label"), n.get("snippet"))
         for m in messages:
             if m["role"] == "user":
                 self._see(m["content"])
+        # celles des réponses précédentes aussi : leurs résultats restent dans l'index local
+        for row in api.store.audit_log(500) if api else []:
+            if row["action"] == "chat":
+                for st in row["sources"]:
+                    if st.startswith("search:"):
+                        self._ask(st.removeprefix("search:"))
 
     def _see(self, *texts) -> None:
         for t in texts:
@@ -271,11 +287,25 @@ class _Run:
             for d in re.findall(r"(?<![\w.@-])(?:[a-z0-9-]+\.)+[a-z]{2,24}(?![\w-])", str(t or "").lower()):
                 self._allow(d.removeprefix("www."))
 
+    def _ask(self, query: str) -> None:
+        """Retient une requête écrite par l'IA, et les hôtes qu'elle contient s'ils n'étaient pas déjà connus."""
+        q = _plain(query)[:1000]
+        self.asked.append(q)
+        self.asked_hosts |= {h for part in re.split(r"[\s/?#@:,;|\\()<>\"'=&\[\]]+", q)
+                             if "." in (h := part.strip("*%.").removeprefix("www.")) and h not in self.seen}
+
     def _allow(self, address: str) -> None:
-        """Une adresse que l'IA a elle-même écrite dans une requête ne devient pas « vue » parce qu'une source la répète."""
-        bare = unquote(address).lower().split("://", 1)[-1].removeprefix("www.").rstrip("/")
-        if not any(bare in q or any(t in bare for t in q.split() if "/" in t.split("://", 1)[-1]) for q in self.asked):
-            self.seen.add(address)
+        """Une adresse que l'IA a elle-même écrite dans une requête ne devient pas « vue » parce qu'une source la répète :
+        ni cet hôte, ni ses sous-domaines, quels que soient le port ou le chemin ajoutés."""
+        bare = _plain(address).split("://", 1)[-1].removeprefix("www.").rstrip("/")
+        host = re.split(r"[/?#\\]", bare, maxsplit=1)[0].rsplit("@", 1)[-1].split(":")[0].strip(".").removeprefix("www.")
+        if host not in self.seen and any(host == h or host.endswith("." + h) for h in self.asked_hosts):
+            return
+        if address not in self.seen and any(
+                bare in q or any(t in bare for t in q.split() if re.search(r"[/?]", t.split("://", 1)[-1])) for q in self.asked
+                if bare != host or host not in self.seen):
+            return
+        self.seen.add(address)
 
     async def close(self) -> None:
         if self.reader:
@@ -294,7 +324,7 @@ class _Run:
         return "\n".join(lines) or "aucun résultat"
 
     async def search(self, q: str) -> tuple[str, int]:
-        self.asked.append(unquote(q).lower())
+        self._ask(q)
         r = await self.api.engine.search(q, limit=12)
         errs = f"Sources en erreur : {', '.join(r.errors)}.\n" if r.errors else ""
         return errs + self._add([i.to_dict() for i in r.items]), len(r.items)
@@ -336,8 +366,8 @@ class _Run:
             return "page inaccessible, ou lecture automatique interdite par le site", 0
         self.pages.append(page["url"])
         self._see(*page["links"], *page["domains"])
-        links = [x for x in page["links"] if x.startswith("http") and not _personal(x)][:25]
-        address = "(adresse masquée)" if _personal(page["url"]) else page["url"]
+        links = list(islice((x for x in page["links"] if x.startswith("http") and len(x) <= MAX_URL and not _personal(x)), 25))
+        address = "(adresse masquée)" if len(page["url"]) > MAX_URL or _personal(page["url"]) else page["url"]
         return (f"[P{len(self.pages)}] {redact(page['title'][:200])} — {address}\n{redact(page['text'][:7000])}\n"
                 f"Domaines cités : {redact(', '.join(page['domains'][:40]))}\nLiens : {' '.join(links)}"), 1
 

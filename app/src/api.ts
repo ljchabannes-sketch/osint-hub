@@ -94,11 +94,14 @@ export type AiStatus = {
   settings: { provider: string; openrouter_model: string; ollama_model: string };
   keys: { claude: boolean; openrouter: boolean };
 };
+/** Prix en dollars par million de jetons ; null = variable. */
+export type OrModel = { id: string; name: string; context: number; in: number | null; out: number | null; free: boolean };
 export const aiApi = {
   status: () => rpc<AiStatus>("ai_status"),
   set: (p: { provider?: string; openrouter_model?: string; ollama_model?: string }) => rpc<AiStatus>("ai_set", p),
   test: (provider?: string) => rpc<{ ok: boolean; provider: string | null; message: string }>("ai_test", { provider }),
-  openrouterKey: () => rpc<{ label?: string; usage?: number; limit?: number | null; limit_remaining?: number | null; is_free_tier?: boolean } | null>("openrouter_key_info"),
+  openrouterKey: () => rpc<{ label?: string; usage?: number; limit?: number | null; limit_remaining?: number | null; is_free_tier?: boolean; free_model_daily_requests?: { used: number; limit: number; remaining: number } } | null>("openrouter_key_info"),
+  openrouterModels: () => rpc<OrModel[]>("openrouter_models"),
   setKey: (name: string, value: string) => invoke<void>("set_secret", { name, value }),
   deleteKey: (name: "anthropic" | "openrouter") => invoke<void>("delete_secret", { name }),
 };

@@ -186,7 +186,8 @@ async def test_chat_is_bounded(monkeypatch):
 def test_query_echoed_by_a_source_does_not_open_an_address():
     from osint_hub.chat import _Run
     run = _Run(None, None, [{"role": "user", "content": "Enquête sur alpha.example"}])
-    run.asked += ["secret.evil.example", "evil.example/?d=secret", "alpha.example"]
+    for q in ("secret.evil.example", "evil.example/?d=secret", "alpha.example"):
+        run._ask(q)
     item = {"uid": "x:1", "entity_type": "archive", "source": "x", "reliability": "official", "date": None,
             "url": "https://archive.example/web/1/https://ok.example/",
             "title": "secret.evil.example archivé, www.legit.example",
@@ -247,3 +248,36 @@ async def test_page_title_links_and_address_are_redacted(monkeypatch):
     _, fake, _ = await _chat(monkeypatch, [_turn("read_page", "https://alpha.example"), _turn(reply="Vu [P1].")])
     note = fake.prompts[1].split("Résultats de tes outils")[1]
     assert "jean@" not in note and "jean%40" not in note and "https://alpha.example/groupe" in note
+
+
+def test_echo_variants_of_an_asked_host_stay_closed():
+    from osint_hub.chat import _Run
+    run = _Run(None, None, [{"role": "user", "content": "alpha.example et evil.example"}])
+    for q in ("secret.evil.example", "http://autre-secret.evil.example:80/x", "alpha.example", "evil.example?d=secret"):
+        run._ask(q)
+    run._see("http://secret.evil.example:80/ http://secret.evil.example/index.html https://u@secret.evil.example/ "
+             "http://x.secret.evil.example/ http://SECRET.evil.example./a http://secret\u3002evil\u3002example/ http://secret%2Eevil.example/ "
+             "http://autre-secret.evil.example/ https://evil.example/?d=secret https://evil.example?d=secret&z=1")
+    assert not [a for a in run.seen if "secret" in a.lower()]
+    run._see("vpn.alpha.example https://alpha.example/groupe")  # sous-domaine d'un domaine donné par l'utilisateur : permis
+    assert {"vpn.alpha.example", "https://alpha.example/groupe"} <= run.seen
+
+
+def test_asked_hosts_are_remembered_in_later_answers():
+    from osint_hub.chat import _Run
+    api = Api(Store(":memory:"), {})
+    api.store.audit("chat", "question", ["search:secret.evil.example", "read_page:https://ok.example"], 0, "ok")
+    run = _Run(api, None, [])
+    run._see("http://secret.evil.example/page")
+    assert not run.seen
+
+
+def test_redaction_is_fast_on_hostile_input():
+    import time
+
+    from osint_hub.chat import _personal, redact
+    t = time.perf_counter()
+    for bad in ("a" * 200_000, "a.b-" * 50_000, "0 " * 100_000, "(" * 100_000, "+1" * 100_000, "a@" * 100_000):
+        redact(bad)
+        _personal("https://x.example/?" + bad[:2000])
+    assert time.perf_counter() - t < 3
