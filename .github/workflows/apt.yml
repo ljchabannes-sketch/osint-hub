@@ -1,0 +1,59 @@
+# Dépôt apt signé, servi par GitHub Pages. Se lance quand une version est publiée (pas pour un brouillon),
+# ou à la main depuis main : gh workflow run apt.yml -f tag=v0.1.0
+# Secret attendu dans l'environnement « github-pages » : APT_SIGNING_KEY (clé privée GPG, format ASCII).
+name: apt
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version publiée à mettre dans le dépôt (ex. v0.1.0)
+        required: true
+
+permissions:
+  contents: read
+  attestations: read
+  pages: write
+  id-token: write
+
+concurrency: { group: apt, cancel-in-progress: false }
+
+jobs:
+  apt:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: télécharger le .deb et vérifier son origine
+        run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "$TAG n'est pas publiée"; exit 1; }
+          gh release download "$TAG" -p '*_amd64.deb' -D debs
+          for deb in debs/*.deb; do
+            gh attestation verify "$deb" -R "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG"
+          done
+      - run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - name: construire et signer le dépôt
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "secret APT_SIGNING_KEY absent"; exit 1; }
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          APT_KEY_ID=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10; exit}')
+          export APT_KEY_ID
+          scripts/build-apt-repo.sh debs site
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: deploy
+        uses: actions/deploy-pages@v4

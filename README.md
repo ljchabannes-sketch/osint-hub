@@ -58,6 +58,19 @@ Téléchargez le fichier de votre système dans les [versions publiées](../../r
 | Windows | `.msi` ou `-setup.exe` | double-clic |
 | macOS (Apple Silicon) | `.dmg` | glisser dans Applications |
 
+### Debian, Ubuntu : dépôt apt
+
+Pour installer avec `apt` et recevoir les nouvelles versions avec les mises à jour du système (amd64) :
+
+```bash
+sudo install -d /etc/apt/keyrings
+curl -fsSL https://ljchabannes-sketch.github.io/osint-hub/osint-hub.gpg | sudo tee /etc/apt/keyrings/osint-hub.gpg > /dev/null
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/osint-hub.gpg] https://ljchabannes-sketch.github.io/osint-hub stable main" | sudo tee /etc/apt/sources.list.d/osint-hub.list
+sudo apt update && sudo apt install osint-hub
+```
+
+Désinstallation : `sudo apt remove osint-hub && sudo rm /etc/apt/sources.list.d/osint-hub.list /etc/apt/keyrings/osint-hub.gpg`.
+
 ### Linux : commande `osint-hub` et logo dans la barre des tâches
 
 Le `.deb` installe déjà la commande `osint-hub` et l'entrée de menu. Avec l'AppImage, ce script fait la même chose pour votre utilisateur, sans `sudo` :
