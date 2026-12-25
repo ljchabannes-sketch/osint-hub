@@ -1,12 +1,14 @@
 import {
   addEdge, Background, Controls, Edge, Handle, MarkerType, MiniMap, Node, NodeProps, Position, ReactFlow,
-  ReactFlowProvider, useEdgesState, useNodesState, useReactFlow, Connection,
+  ReactFlowProvider, SelectionMode, useEdgesState, useNodesState, useReactFlow, Connection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { activeCase, cancelJob, links, CaseDiff, CaseSummary, cases, explore, ExploreProgress, GEdge, GNode } from "./api";
 
+import { askPick, askText } from "./ask";
+import { CasesPanel } from "./Cases";
 import { tidy } from "./layout";
 import { RichText } from "./RichText";
 
@@ -78,7 +80,9 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
   const [selNode, setSelNode] = useState<string | null>(null);
   const [selEdge, setSelEdge] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; node: GNode; pivots: { id: string; label: string }[] } | null>(null);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsg] = useState<{ text: string; label?: string; run?: () => void } | null>(null);
+  const msgTimer = useRef(0);
+  const stage = useRef<HTMLDivElement>(null);
   const loaded = useRef(false);
   const left = useRef(0);      // nombre d'entités au moment où l'on a quitté la page
   const cur = useRef("");      // dossier affiché ; PENDING tant que l'exploration n'a pas créé le sien
@@ -87,31 +91,37 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
   const [panel, setPanel] = useState<"review" | "time" | null>(null);
   const [find, setFind] = useState("");
   const [off, setOff] = useState<string[]>([]); // types masqués
+  const [boxing, setBoxing] = useState(false);   // glisser dessine un cadre de sélection au lieu de déplacer la carte
   const [job, setJob] = useState("");
-  const [showCases, setShowCases] = useState(() => window.innerWidth >= 1200);
+  const [showCases, setShowCases] = useState(() => (localStorage.getItem("show-cases") ?? (window.innerWidth >= 1200 ? "1" : "0")) === "1");
+  useEffect(() => { localStorage.setItem("show-cases", showCases ? "1" : "0"); }, [showCases]);
 
   // --- sauvegarde et annulation ---
   type Graph = ReturnType<typeof fromFlow>;
   const dirty = useRef<{ id: string; g: Graph; name: string } | null>(null);
   const saved = useRef("");                 // dernier état enregistré (JSON)
   const past = useRef<string[]>([]);        // états précédents, pour Ctrl+Z
-  const [canUndo, setCanUndo] = useState(false);
+  const future = useRef<string[]>([]);      // états annulés, pour Ctrl+Maj+Z
+  const [can, setCan] = useState({ undo: false, redo: false });
+  const syncCan = () => setCan({ undo: past.current.length > 0, redo: future.current.length > 0 });
   const flush = async (undoing = false) => {
     const d = dirty.current;
     dirty.current = null;
     if (!d) return;
     const now = JSON.stringify({ ...d.g, name: d.name });
     if (now === saved.current) return;
-    if (saved.current && !undoing) { past.current = [...past.current.slice(-49), saved.current]; setCanUndo(true); }
+    if (saved.current && !undoing) { past.current = [...past.current.slice(-49), saved.current]; future.current = []; syncCan(); }
     saved.current = now;
     await cases.save(d.id, d.g.nodes, d.g.edges, d.name);
   };
   useEffect(() => () => { flush(); }, []); // en quittant la page, rien n'est perdu
-  async function undo() {
+  async function travel(back: boolean) {
+    if (!caseId || caseId === running.current) return;
     await flush();
-    const prev = past.current.pop();
-    setCanUndo(past.current.length > 0);
-    if (!prev || !caseId) return;
+    const prev = (back ? past : future).current.pop();
+    if (prev) (back ? future : past).current.push(saved.current);
+    syncCan();
+    if (!prev) return;
     const g = JSON.parse(prev) as Graph & { name: string };
     loaded.current = false;
     setNodes(g.nodes.map(toFlowNode)); setEdges(g.edges.map(toFlowEdge)); setName(g.name); setSelNode(null); setSelEdge(null);
@@ -133,7 +143,10 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
     setCaseId(id); setName(c.name);
     setNodes(c.nodes.map(toFlowNode)); setEdges(c.edges.map(toFlowEdge)); setSummary(c.summary ?? null); setDiff(c.diff ?? null);
     setSelNode(null); setSelEdge(null);
-    if (id !== before) { past.current = []; setCanUndo(false); }
+    if (id !== before) {
+      past.current = []; future.current = []; syncCan();
+      if (c.nodes.length) setTimeout(() => flow.fitView({ maxZoom: 1.2 }), 80);
+    }
     saved.current = JSON.stringify({ ...fromFlow(c.nodes.map(toFlowNode), c.edges.map(toFlowEdge)), name: c.name });
     if (id !== running.current) setTimeout(() => (loaded.current = true), 0);
   }
@@ -151,7 +164,8 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
     }
     if (cur.current === PENDING) return;
     (async () => {
-      const id = await activeCase.ensure();
+      const wanted = activeCase.get(), id = await activeCase.ensure();
+      if (wanted && wanted !== id) flash("Ce dossier n'est plus dans la liste : il est dans la corbeille ou a été effacé.");
       if (id === cur.current) {
         await flush();
         const c = await cases.get(id);
@@ -209,7 +223,11 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
     return () => clearTimeout(t);
   }, [nodes, edges, name, caseId]);
 
-  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(""), 5000); };
+  function flash(text: string, label?: string, run?: () => void) {
+    clearTimeout(msgTimer.current);
+    setMsg({ text, label, run });
+    msgTimer.current = window.setTimeout(() => setMsg(null), run ? 10000 : 5000);
+  }
   async function findLinks() {
     if (!caseId) return;
     await flush();
@@ -228,14 +246,21 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (visible && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !(e.target as HTMLElement).closest("input, textarea")) { e.preventDefault(); undo(); }
+      if (!visible || document.querySelector("dialog[open]")) return;
+      const typing = !!(e.target as HTMLElement).closest?.("input, textarea, select");
+      const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      if (key === "escape") { setMenu(null); setPanel(null); setBoxing(false); setSelNode(null); setSelEdge(null); if (find) setFind(""); }
+      else if (mod && key === "f" && nodes.length) { e.preventDefault(); findBox.current?.focus(); }
+      else if (mod && !typing && (key === "z" || key === "y")) { e.preventDefault(); travel(key === "z" && !e.shiftKey); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   });
 
-  const onConnect = useCallback((c: Connection) => {
-    const label = prompt("Nature du lien (ex. filiale de, attributaire de, héberge)", "lié à");
+  const findBox = useRef<HTMLInputElement>(null);
+
+  const onConnect = useCallback(async (c: Connection) => {
+    const label = await askText("Nature du lien", "lié à", { text: "Par exemple : filiale de, attributaire de, héberge." });
     if (label === null) return;
     const e: GEdge = { id: `m-${crypto.randomUUID().slice(0, 8)}`, source: c.source!, target: c.target!, label, origin: "manual", note: "" };
     setEdges((es) => addEdge(toFlowEdge(e), es));
@@ -244,7 +269,8 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
   async function openMenu(ev: React.MouseEvent, n: Node<NData>) {
     ev.preventDefault();
     const node = { ...n.data, x: n.position.x, y: n.position.y };
-    setMenu({ x: ev.clientX, y: ev.clientY, node, pivots: await cases.pivots(node) });
+    const pivots = await cases.pivots(node), height = 80 + 34 * (pivots.length + 1);
+    setMenu({ x: Math.min(ev.clientX, window.innerWidth - 280), y: Math.max(8, Math.min(ev.clientY, window.innerHeight - height)), node, pivots });
   }
 
   async function runPivot(node: GNode, pivotId: string, label: string) {
@@ -268,31 +294,71 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
     }
   }
 
-  function addManual(type: string) {
-    const label = prompt(type === "note" ? "Texte de la note" : `Nom (${TYPE[type].label})`);
+  async function addManual(type: string) {
+    const label = await askText(type === "note" ? "Texte de la note" : `Nom (${TYPE[type].label})`, "", { ok: "Ajouter" });
     if (!label) return;
+    const r = stage.current!.getBoundingClientRect(), gap = () => Math.random() * 80 - 40; // au milieu de ce que l'on voit
+    const at = flow.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
     const n: GNode = {
       id: `manual:${crypto.randomUUID().slice(0, 8)}`, type, label, source: "manual", source_id: "", url: "",
       snippet: "", date: null, country: null, reliability: "unverified", collected_at: new Date().toISOString(),
-      note: "", x: 40 + Math.random() * 200, y: 40 + Math.random() * 200,
+      note: "", x: at.x - 80 + gap(), y: at.y - 30 + gap(),
     };
     setNodes((ns) => [...ns, toFlowNode(n)]);
   }
 
   async function newCase() {
-    const n = prompt("Nom du dossier", "Nouvelle enquête");
+    const n = await askText("Nouveau dossier", "Nouvelle enquête", { ok: "Créer" });
     if (!n) return;
     const c = await cases.create(n);
-    await refreshList();
-    open(c.id);
+    await open(c.id);
+    refreshList();
   }
 
-  async function removeCase() {
-    if (!caseId || !confirm(`Supprimer définitivement le dossier « ${name} » ?`)) return;
-    dirty.current = null; loaded.current = false;
-    await cases.remove(caseId);
-    localStorage.removeItem("activeCase");
-    activeCase.ensure().then(open).then(refreshList);
+  /** Met des dossiers à la corbeille ; « Annuler » les remet en place. */
+  async function removeCases(ids: string[]) {
+    const ok = ids.filter((id) => id !== running.current);
+    if (!ok.length) return flash("Ce dossier est en cours d'exploration : arrêtez-la d'abord.");
+    await flush();
+    const was = ok.includes(cur.current) ? cur.current : "";
+    const label = ok.length > 1 ? `${ok.length} dossiers` : `« ${list.find((c) => c.id === ok[0])?.name ?? name} »`;
+    await cases.trash(ok);
+    if (was) await open(await activeCase.ensure());
+    await refreshList();
+    flash(`${label} dans la corbeille.`, "Annuler", async () => {
+      try { await cases.restore(ok); if (was) await open(was); await refreshList(); setMsg(null); } catch (x) { flash(String(x)); }
+    });
+  }
+  async function renameCase(id: string, n: string) {
+    await cases.rename(id, n);
+    if (id === cur.current) { setName(n); activeCase.set(id); } // l'assistant affiche aussi ce nom
+    await refreshList();
+  }
+  async function duplicateCase(id: string) {
+    await flush();
+    await open((await cases.duplicate(id)).id);
+    await refreshList();
+  }
+
+  // --- plusieurs entités à la fois ---
+  const picked = nodes.filter((n) => n.selected);
+  function dropNodes(ids: string[]) {
+    setNodes((ns) => ns.filter((n) => !ids.includes(n.id)));
+    setEdges((es) => es.filter((e) => !ids.includes(e.source) && !ids.includes(e.target)));
+    setSelNode(null); setMenu(null);
+    flash(`${ids.length} entité(s) retirée(s). Ctrl+Z pour annuler.`);
+  }
+  async function copyNodes() {
+    const g = fromFlow(picked, edges.filter((e) => picked.some((n) => n.id === e.source) && picked.some((n) => n.id === e.target)));
+    const to = await askPick(`Copier ${picked.length} entités vers`, [["", "+ Nouveau dossier"], ...list.filter((c) => c.id !== caseId && c.id !== running.current).map((c): [string, string] => [c.id, c.name])]);
+    if (to === null) return;
+    const n = to ? null : await askText("Nouveau dossier", "Nouvelle enquête", { ok: "Créer et copier" });
+    if (!to && !n) return;
+    try {
+      const c = await cases.merge(to || (await cases.create(n!)).id, g.nodes, g.edges);
+      await refreshList();
+      flash(`Copié dans « ${c.name} ».`, "Ouvrir", () => { open(c.id).catch((x) => flash(String(x))); });
+    } catch (x) { flash(String(x)); }
   }
 
   async function exportAs(fmt: "html" | "md" | "json") {
@@ -338,16 +404,8 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
 
   return (
     <div className="board">
-      {showCases && <aside className="cases">
-        <button className="primary" onClick={newCase}>+ Dossier</button>
-        {list.map((c) => (
-          <button key={c.id} className={`case ${c.id === caseId ? "on" : ""}`} onClick={() => open(c.id)}>
-            <span>{c.name}</span><small>{c.nodes} entités · {c.edges} liens</small>
-          </button>
-        ))}
-        <span className="spacer" />
-        <label className="import">Importer un dossier…<input type="file" accept=".json,application/json" onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ""; }} /></label>
-      </aside>}
+      {showCases && <CasesPanel list={list} current={caseId} busy={exploring ? running.current : ""} onError={flash} onNew={newCase} onImport={importFile}
+        onOpen={(id) => { open(id).catch((x) => flash(String(x))); }} onRemove={removeCases} onRename={renameCase} onDuplicate={duplicateCase} onChange={refreshList} />}
 
       <div className="canvas">
         <div className="btoolbar">
@@ -361,7 +419,8 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
           <span className="muted" title="Fournisseur utilisé pour le tri des pistes et la synthèse">IA : {aiName ?? "aucune"}</span>
           {summary && <button onClick={() => setShowSummary(!showSummary)}>Synthèse</button>}
           <button disabled={linking || !caseId} onClick={findLinks} title="Compare les entités entre sources et lit leurs pages web publiques">{linking ? "Liens…" : "Trouver des liens"}</button>
-          <button disabled={!canUndo} onClick={undo} title="Annuler la dernière modification (Ctrl+Z)">Annuler</button>
+          <button disabled={!can.undo} onClick={() => travel(true)} title="Annuler la dernière modification (Ctrl+Z)">Annuler</button>
+          {can.redo && <button onClick={() => travel(false)} title="Refaire ce qui vient d'être annulé (Ctrl+Maj+Z)">Rétablir</button>}
           <button disabled={nodes.length < 2} onClick={arrange} title="Range les entités en cercles autour de la plus reliée">Ranger</button>
           <select aria-label="Exporter le dossier" value="" onChange={(e) => exportAs(e.target.value as "html" | "md" | "json")}>
             <option value="" disabled>Exporter…</option>
@@ -369,13 +428,14 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
             <option value="md">Texte (Markdown)</option>
             <option value="json">Dossier complet, réimportable (JSON)</option>
           </select>
-          <button onClick={removeCase}>Supprimer</button>
+          <button disabled={!caseId || exploring} title="Mettre ce dossier à la corbeille" onClick={() => { removeCases([caseId!]).catch((x) => flash(String(x))); }}>Supprimer</button>
         </div>
         {nodes.length > 0 && (
           <div className="btoolbar sub">
+            <button aria-pressed={boxing} title="Dessiner un cadre pour choisir plusieurs entités (ou Maj + glisser)" onClick={() => setBoxing(!boxing)}>Sélection</button>
             <button aria-pressed={panel === "time"} disabled={!dated.length} onClick={() => setPanel(panel === "time" ? null : "time")}>Chronologie</button>
             <button aria-pressed={panel === "review"} disabled={!toCheck.length && panel !== "review"} onClick={() => setPanel(panel === "review" ? null : "review")}>À vérifier · {toCheck.length}</button>
-            <input aria-label="Trouver une entité" placeholder="Trouver dans la carte…" value={find} onChange={(e) => setFind(e.target.value)}
+            <input ref={findBox} title="Ctrl+F" aria-label="Trouver une entité" placeholder="Trouver dans la carte…" value={find} onChange={(e) => setFind(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && hits.size) { setOff([]); show([...hits]); } }} />
             {words.length > 0 && <span className="muted">{hits.size} trouvée(s)</span>}
             {typesHere.map(([t, n]) => (
@@ -384,7 +444,15 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
             ))}
           </div>
         )}
-        <div className="stage">
+        <div className="stage" ref={stage}>
+        {picked.length > 1 && (
+          <div className="pickbar">
+            <b>{picked.length} entités</b>
+            <button onClick={copyNodes}>Copier vers…</button>
+            <button className="danger" onClick={() => dropNodes(picked.map((n) => n.id))}>Retirer</button>
+            <button className="link" onClick={() => setNodes((ns) => ns.map((n) => ({ ...n, selected: false })))}>Désélectionner</button>
+          </div>
+        )}
         {panel && (
           <div className="sidepanel">
             <div className="summary-head"><b>{panel === "review" ? `Liens à vérifier (${toCheck.length})` : "Chronologie"}</b><button className="link" onClick={() => setPanel(null)}>Fermer</button></div>
@@ -402,7 +470,7 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
             ))}
           </div>
         )}
-        {msg && <div className="toast">{msg}</div>}
+        {msg && <div className="toast" role="status">{msg.text}{msg.run && <button className="link" onClick={msg.run}>{msg.label}</button>}</div>}
         {(exploring || (log.length > 0 && !summary)) && (
           <div className="explog">
             <b>{exploring ? "Exploration en cours…" : "Exploration"}</b> <span className="muted">{nodes.length} entités · {edges.length} liens</span>
@@ -419,7 +487,7 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
                 <div>+ {diff.new.length} nouvelles · − {diff.gone.length} absentes · {diff.kept} retrouvées</div>
                 {diff.new.length > 0 && <div className="muted">Nouvelles : {diff.new.slice(0, 12).join(", ")}{diff.new.length > 12 ? "…" : ""}</div>}
                 {diff.gone.length > 0 && <div className="muted">Absentes : {diff.gone.slice(0, 12).join(", ")}{diff.gone.length > 12 ? "…" : ""}</div>}
-                <button className="link" onClick={() => open(diff.previous_case_id)}>Ouvrir la carte du {diff.previous_date}</button>
+                <button className="link" onClick={() => { open(diff.previous_case_id).catch(() => flash("Cette ancienne carte a été effacée.")); }}>Ouvrir la carte du {diff.previous_date}</button>
               </div>
             )}
             <RichText text={summary} />
@@ -428,7 +496,7 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
         {nodes.length === 0 && !exploring && (
           <div className="hint">
             Carte vide. Depuis <b>Recherche</b>, cliquez « Ajouter à la carte » sur un résultat, ou ajoutez une entité ci-dessus.<br />
-            Ensuite : <b>clic droit</b> sur un nœud pour pivoter, <b>glisser</b> d'une poignée à l'autre pour relier.
+            Ensuite : <b>clic droit</b> sur un nœud pour pivoter, <b>glisser</b> d'une poignée à l'autre pour relier,<br /><b>Sélection</b> pour en choisir plusieurs avec un cadre.
           </div>
         )}
         <ReactFlow
@@ -438,7 +506,7 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
           onEdgeClick={(_, e) => { setSelEdge(e.id); setSelNode(null); setMenu(null); }}
           onNodeContextMenu={openMenu}
           onPaneClick={() => { setMenu(null); setSelNode(null); setSelEdge(null); }}
-          deleteKeyCode={["Delete"]}
+          deleteKeyCode={["Delete", "Backspace"]} selectionOnDrag={boxing} panOnDrag={!boxing} selectionMode={SelectionMode.Partial}
         >
           <Background gap={20} />
           <Controls />
@@ -461,7 +529,7 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
               {node.url && <a href={node.url} target="_blank" rel="noreferrer">Ouvrir la source</a>}
               <label>Note<textarea rows={5} value={node.note} onChange={(e) => patchNode({ note: e.target.value })} /></label>
               <button onClick={(e) => { const n = nodes.find((x) => x.id === selNode)!; openMenu(e, n); }}>Pivoter…</button>
-              <button className="danger" onClick={() => { setNodes((ns) => ns.filter((n) => n.id !== selNode)); setEdges((es) => es.filter((e) => e.source !== selNode && e.target !== selNode)); setSelNode(null); }}>Retirer de la carte</button>
+              <button className="danger" onClick={() => dropNodes([selNode!])}>Retirer de la carte</button>
             </>
           )}
           {edge && (
@@ -488,6 +556,7 @@ function Board({ visible, onBusy, request, onConsumed, focus }: { visible: boole
             <div className="ctx-title">Pivoter depuis « {menu.node.label} »</div>
             {menu.pivots.length === 0 && <div className="muted">Aucun pivot pour ce type.</div>}
             {menu.pivots.map((p) => <button key={p.id} onClick={() => runPivot(menu.node, p.id, p.label)}>{p.label}</button>)}
+            <button className="danger" onClick={() => dropNodes([menu.node.id])}>Retirer de la carte</button>
           </div>
         )}
       </div>

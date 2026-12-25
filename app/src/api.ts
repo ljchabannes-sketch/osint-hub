@@ -38,7 +38,7 @@ export type GNode = Omit<Item, "uid" | "title" | "entity_type" | "score"> & {
 export type GEdge = { id: string; source: string; target: string; label: string; origin: "source" | "manual" | "suggested"; evidence_url?: string; note?: string };
 export type CaseDiff = { previous_case_id: string; previous_date: string; previous_question: string; new: string[]; gone: string[]; kept: number };
 export type Case = { id: string; name: string; created_at: string; updated_at: string; nodes: GNode[]; edges: GEdge[]; summary?: string | null; diff?: CaseDiff | null };
-export type CaseSummary = { id: string; name: string; updated_at: string; nodes: number; edges: number };
+export type CaseSummary = { id: string; name: string; updated_at: string; nodes: number; edges: number; pinned: boolean; deleted_at: string | null };
 export type PivotOut = { nodes: GNode[]; edges: GEdge[]; refused: { reason: string; alternative: string } | null };
 
 export const cases = {
@@ -46,7 +46,16 @@ export const cases = {
   create: (name: string) => rpc<Case>("case_create", { name }),
   get: (id: string) => rpc<Case>("case_get", { id }),
   save: (id: string, nodes: GNode[], edges: GEdge[], name?: string) => rpc<Case>("case_save", { id, nodes, edges, name }),
-  remove: (id: string) => rpc<boolean>("case_delete", { id }),
+  /** Corbeille : récupérable pendant 30 jours. `purge` et `emptyTrash` sont définitifs. */
+  trash: (ids: string[]) => rpc<boolean>("case_trash", { ids }),
+  restore: (ids: string[]) => rpc<boolean>("case_restore", { ids }),
+  trashed: () => rpc<CaseSummary[]>("case_list", { trash: true }),
+  purge: (id: string) => rpc<boolean>("case_delete", { id }),
+  emptyTrash: () => rpc<number>("case_empty_trash"),
+  rename: (id: string, name: string) => rpc<boolean>("case_rename", { id, name }),
+  pin: (id: string, on: boolean) => rpc<boolean>("case_pin", { id, on }),
+  duplicate: (id: string) => rpc<Case>("case_duplicate", { id }),
+  merge: (id: string, nodes: GNode[], edges: GEdge[]) => rpc<Case>("case_merge", { id, nodes, edges }),
   markdown: (id: string) => rpc<string>("case_export_markdown", { id }),
   exportFile: (id: string, fmt: "html" | "md" | "json") => rpc<string>("case_export", { id, fmt }),
   importJson: (text: string) => rpc<Case>("case_import", { text }),
@@ -126,6 +135,7 @@ export const watch = {
   runNow: (id: number) => rpc<{ watch: Watch; alert: Alert | null }>("watch_run_now", { id }),
   alerts: (unread_only = false) => rpc<{ alerts: Alert[]; unread: number }>("alerts", { unread_only }),
   read: (id?: number) => rpc<number>("alerts_read", { id }),
+  removeAlerts: (id?: number) => rpc<boolean>("alerts_remove", { id }),
 };
 export type ChatMsg = { role: "user" | "assistant"; content: string };
 export type ChatSuggestion = { type: "explore" | "add_to_map" | "find_links" | "watch"; label: string; query: string; ref: string; item?: Item };

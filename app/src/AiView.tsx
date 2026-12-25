@@ -1,3 +1,4 @@
+import { askOk } from "./ask";
 import { useEffect, useState } from "react";
 import { aiApi, AiStatus, OrModel } from "./api";
 
@@ -78,7 +79,7 @@ export function AiView() {
     clear(); setMsg("Clé enregistrée dans le trousseau du système."); reload();
   }
   async function removeKey(name: "anthropic" | "openrouter") {
-    if (!confirm("Supprimer cette clé du trousseau du système ?")) return;
+    if (!(await askOk("Supprimer cette clé ?", "Elle est retirée du trousseau du système."))) return;
     await aiApi.deleteKey(name).catch(() => {});
     setMsg("Clé supprimée."); reload();
   }

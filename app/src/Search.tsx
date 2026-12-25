@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { activeCase, api, caseChanged, cases, Item, memory, saveCsv, SearchResult, Source, subjects, SubjectTrack } from "./api";
+import { askOk, askText } from "./ask";
+import { CaseSummary, activeCase, api, caseChanged, cases, Item, memory, saveCsv, SearchResult, Source, subjects, SubjectTrack } from "./api";
 import type { ExploreRequest } from "./Board";
 
 type Partial = { stream_id: string; source: string; items: Item[]; error: string | null };
@@ -208,7 +209,7 @@ export function SearchView({ visible, onExplore, onOpenCase }: { visible: boolea
           <div className="chips">{EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => run(e)}>{e}</button>)}</div>
           {recent.length > 0 && (
             <div className="recent">
-              <h4>Vos questions précédentes</h4>
+              <h4>Vos questions précédentes <button className="link muted" onClick={async () => { if (await askOk("Oublier ces questions ?", `Les ${recent.length} questions affichées sont effacées. Vos dossiers sont conservés.`, "Oublier")) { for (const m of recent) await memory.forget(m.id); reloadRecent(); } }}>Tout oublier</button></h4>
               {recent.map((m) => (
                 <div key={m.id} className="recent-row">
                   <button className="link" onClick={() => run(m.question)}>{m.question}</button>
@@ -295,6 +296,7 @@ export function SearchView({ visible, onExplore, onOpenCase }: { visible: boolea
           {!busy && shown.length > 0 && (
             <div className="actions">
               <button onClick={() => addAll().catch((x) => setNote(String(x)))}>Tout ajouter à la carte ({Math.min(shown.length, 100)})</button>
+              <CasePicker visible={visible} />
               <button onClick={() => exportCsv().catch((x) => setNote(String(x)))}>Exporter en tableau (CSV)</button>
               {note && <span className="muted">{note}</span>}
             </div>
@@ -346,5 +348,24 @@ function AddToBoard({ item }: { item: Item }) {
       caseChanged(id);
       setDone(true);
     }}>{done ? "Ajouté à la carte" : "Ajouter à la carte"}</button>
+  );
+}
+
+/** Dossier qui reçoit les résultats ajoutés : c'est aussi celui qu'ouvre la carte. */
+function CasePicker({ visible }: { visible: boolean }) {
+  const [list, setList] = useState<CaseSummary[]>([]);
+  const [id, setId] = useState(activeCase.get() ?? "");
+  const reload = async () => { setId(await activeCase.ensure()); setList(await cases.list()); };
+  useEffect(() => { if (visible) reload().catch(() => {}); }, [visible]);
+  async function pick(v: string) {
+    if (v !== "+") { activeCase.set(v); setId(v); return; }
+    const n = await askText("Nouveau dossier", "Nouvelle enquête", { ok: "Créer" });
+    if (n) { activeCase.set((await cases.create(n)).id); await reload(); }
+  }
+  return (
+    <label className="muted picker">vers <select aria-label="Dossier qui reçoit les résultats" value={id} onChange={(e) => pick(e.target.value)}>
+      {list.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      <option value="+">+ Nouveau dossier…</option>
+    </select></label>
   );
 }

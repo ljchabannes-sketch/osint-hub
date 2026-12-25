@@ -91,6 +91,13 @@ class Watches:
             self.db.execute("UPDATE alerts SET read=1 WHERE id=?", (alert_id,))
         self.db.commit()
 
+    def remove_alerts(self, alert_id: int | None = None) -> None:
+        if alert_id is None:
+            self.db.execute("DELETE FROM alerts")
+        else:
+            self.db.execute("DELETE FROM alerts WHERE id=?", (alert_id,))
+        self.db.commit()
+
     # --- exécution ---
     async def run(self, wid: int, explore_fn: Callable[..., Awaitable[dict]]) -> dict | None:
         """Lance une exploration pour la surveillance ; renvoie l'alerte créée (ou None si rien n'a changé)."""

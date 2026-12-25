@@ -8,6 +8,7 @@ import { GlobeView } from "./GlobeView";
 import { ChatPanel } from "./ChatPanel";
 import { listen } from "@tauri-apps/api/event";
 import { SearchView } from "./Search";
+import { Asker, askOk, askText } from "./ask";
 import { BoardView, ExploreRequest } from "./Board";
 
 type View = "search" | "board" | "watch" | "globe" | "tools" | "sources" | "ai" | "audit" | "support";
@@ -70,6 +71,7 @@ export function App() {
         {(view === "tools" || opened.includes("tools")) && <div style={{ display: view === "tools" ? undefined : "none" }}><ToolsView /></div>}
         {view === "search" || view === "board" || view === "tools" ? null : view === "watch" ? <WatchView onOpenCase={openCase} /> : view === "globe" ? <GlobeView /> : view === "sources" ? <SourcesView /> : view === "ai" ? <AiView /> : view === "support" ? <SupportView /> : <AuditView />}</main>
       <ChatPanel open={chatOpen} onBusy={(b) => setWorking((w) => ({ ...w, chat: b }))} onNode={showNode} onExplore={explore} onClose={() => setChatOpen(false)} />
+      <Asker />
     </div>
   );
 }
@@ -79,7 +81,7 @@ function SourcesView() {
   const reload = () => api.sources().then(setSources);
   useEffect(() => { reload(); }, []);
   async function addKey(name: string) {
-    const v = prompt(`Clé API pour ${name} (stockée dans le trousseau du système)`);
+    const v = await askText(`Clé API pour ${name}`, "", { text: "Elle est enregistrée dans le trousseau du système.", ok: "Enregistrer", secret: true });
     if (v) await api.setSecret(name, v);
   }
   return (
@@ -120,8 +122,8 @@ function AuditView() {
         <input className="small" type="number" min={1} defaultValue={stats?.retention_days ?? 90}
           onBlur={(e) => api.setRetention(Number(e.target.value)).then(reload)} /> jours
         <button onClick={exportJson}>Exporter</button>
-        <button onClick={() => confirm("Effacer le journal d'audit ?") && api.clearAudit().then(reload)}>Effacer le journal</button>
-        <button onClick={() => confirm("Supprimer toutes les données locales (index, journal, cartes, mémoire, veilles) ? Irréversible.") && api.wipe().then(reload)}>Tout supprimer</button>
+        <button onClick={async () => { if (await askOk("Effacer le journal ?", "L'historique des recherches est effacé de cet ordinateur.", "Effacer")) api.clearAudit().then(reload); }}>Effacer le journal</button>
+        <button onClick={async () => { if (await askOk("Supprimer toutes les données locales ?", "Index, journal, dossiers (corbeille comprise), mémoire et veilles. C'est irréversible.", "Tout supprimer")) { await api.wipe(); localStorage.removeItem("activeCase"); location.reload(); } }}>Tout supprimer</button>
       </div>
       <table>
         <thead><tr><th>Date</th><th>Action</th><th>Requête</th><th>Sources</th><th>Résultats</th><th>Issue</th></tr></thead>

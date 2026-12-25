@@ -6,7 +6,9 @@ persiste et l'exporte. Chaque nœud garde sa source, son URL et sa date de colle
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from .models import Item, now_iso
 from .store import Store
@@ -15,7 +17,10 @@ CASES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT, updated_at TEXT, graph TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS case_meta (id TEXT PRIMARY KEY, pinned INTEGER DEFAULT 0, deleted_at TEXT);
 """
+# Épingle et corbeille sont dans une table à part : une version plus ancienne de l'application lit toujours la base.
+TRASH_DAYS = 30
 
 TYPE_LABELS = {
     "organization": "Organisations", "domain": "Domaines", "contract": "Marchés publics",
@@ -36,19 +41,67 @@ class Cases:
         self.db = store.db
         self.db.executescript(CASES_SCHEMA)
 
-    def list(self) -> list[dict]:
-        rows = self.db.execute("SELECT id, name, created_at, updated_at, graph FROM cases ORDER BY updated_at DESC")
+    def list(self, trash: bool = False) -> list[dict]:
+        """Dossiers actifs, épinglés d'abord ; ou contenu de la corbeille."""
+        rows = self.db.execute(
+            "SELECT c.*, COALESCE(m.pinned, 0) AS pinned, m.deleted_at FROM cases c LEFT JOIN case_meta m ON m.id = c.id "
+            f"WHERE m.deleted_at IS {'NOT ' if trash else ''}NULL "
+            f"ORDER BY {'m.deleted_at DESC' if trash else 'pinned DESC, c.updated_at DESC'}")
         out = []
         for r in rows:
             g = json.loads(r["graph"])
             out.append({"id": r["id"], "name": r["name"], "created_at": r["created_at"],
-                        "updated_at": r["updated_at"], "nodes": len(g["nodes"]), "edges": len(g["edges"])})
+                        "updated_at": r["updated_at"], "nodes": len(g["nodes"]), "edges": len(g["edges"]),
+                        "pinned": bool(r["pinned"]), "deleted_at": r["deleted_at"]})
         return out
+
+    def _meta(self, ids: list[str], field: str, value) -> None:
+        assert field in ("pinned", "deleted_at")
+        self.db.executemany(f"INSERT INTO case_meta(id, {field}) SELECT id, ? FROM cases WHERE id=? "
+                            f"ON CONFLICT(id) DO UPDATE SET {field}=excluded.{field}", [(value, i) for i in ids])
+        self.db.commit()
+
+    def pin(self, cid: str, on: bool = True) -> None:
+        self._meta([cid], "pinned", int(on))
+
+    def trash(self, ids: list[str]) -> None:
+        self._meta(ids, "deleted_at", now_iso())
+
+    def restore(self, ids: list[str]) -> None:
+        self._meta(ids, "deleted_at", None)
+
+    def in_trash(self, cid: str) -> bool:
+        return bool(self.db.execute("SELECT 1 FROM case_meta WHERE id=? AND deleted_at IS NOT NULL", (cid,)).fetchone())
+
+    def empty_trash(self, older_than_days: int = 0) -> int:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat(timespec="seconds")
+        ids = [r[0] for r in self.db.execute("SELECT id FROM case_meta WHERE deleted_at <= ?", (cutoff,))]
+        for i in ids:
+            self.delete(i)
+        return len(ids)
+
+    def rename(self, cid: str, name: str) -> None:
+        self.db.execute("UPDATE cases SET name=? WHERE id=?", (name.strip() or "Sans titre", cid))
+        self.db.commit()
+
+    def duplicate(self, cid: str) -> dict:
+        c = self.get(cid)
+        return self.save(self.create(f"{c['name']} (copie)")["id"], c["nodes"], c["edges"], summary=c.get("summary"))
+
+    def merge(self, cid: str, nodes: list[dict], edges: list[dict]) -> dict:
+        """Copie des entités et leurs liens dans un autre dossier, sans doublon, sous celles déjà présentes."""
+        c = self.get(cid)
+        have, links = {n["id"] for n in c["nodes"]}, {e["id"] for e in c["edges"]}
+        new = [n for n in nodes if n["id"] not in have]
+        if new and c["nodes"]:
+            down = max(n["y"] for n in c["nodes"]) + 160 - min(n["y"] for n in new)
+            new = [{**n, "y": n["y"] + down} for n in new]
+        return self.save(cid, c["nodes"] + new, c["edges"] + [e for e in edges if e["id"] not in links])
 
     def create(self, name: str) -> dict:
         cid, ts = uuid.uuid4().hex[:12], now_iso()
         graph = {"nodes": [], "edges": []}
-        self.db.execute("INSERT INTO cases VALUES (?,?,?,?,?)", (cid, name.strip() or "Sans titre", ts, ts, json.dumps(graph)))
+        self.db.execute("INSERT INTO cases(id, name, created_at, updated_at, graph) VALUES (?,?,?,?,?)", (cid, name.strip() or "Sans titre", ts, ts, json.dumps(graph)))
         self.db.commit()
         return self.get(cid)
 
@@ -72,7 +125,13 @@ class Cases:
         return self.get(cid)
 
     def delete(self, cid: str) -> None:
-        self.db.execute("DELETE FROM cases WHERE id=?", (cid,))
+        """Suppression définitive, avec ce qui se rapporte au dossier (alertes, synthèse mémorisée)."""
+        for sql in ("DELETE FROM cases WHERE id=?", "DELETE FROM case_meta WHERE id=?", "DELETE FROM memory WHERE case_id=?",
+                    "DELETE FROM alerts WHERE case_id=?", "UPDATE watches SET case_id=NULL WHERE case_id=?"):
+            try:
+                self.db.execute(sql, (cid,))
+            except sqlite3.OperationalError:  # table d'un autre module, pas encore créée
+                pass
         self.db.commit()
 
     def to_markdown(self, cid: str) -> str:

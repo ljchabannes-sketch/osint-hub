@@ -7,7 +7,7 @@ import sys
 from typing import Awaitable, Callable
 
 from . import pivots as pivots_mod
-from .cases import Cases, node_from_item
+from .cases import TRASH_DAYS, Cases, node_from_item
 from .connectors import registry
 from .search import Engine, Filters
 from .store import Store
@@ -60,8 +60,33 @@ class Api:
         return r.to_dict()
 
     # --- dossiers et carte d'enquête ---
-    async def case_list(self):
-        return self.cases.list()
+    async def case_list(self, trash: bool = False):
+        return self.cases.list(trash)
+
+    async def case_trash(self, ids: list):
+        self.cases.trash(ids)
+        return True
+
+    async def case_restore(self, ids: list):
+        self.cases.restore(ids)
+        return True
+
+    async def case_empty_trash(self):
+        return self.cases.empty_trash()
+
+    async def case_rename(self, id: str, name: str):
+        self.cases.rename(id, name)
+        return True
+
+    async def case_pin(self, id: str, on: bool = True):
+        self.cases.pin(id, on)
+        return True
+
+    async def case_duplicate(self, id: str):
+        return self.cases.duplicate(id)
+
+    async def case_merge(self, id: str, nodes: list, edges: list):
+        return self.cases.merge(id, nodes, edges)
 
     async def case_create(self, name: str):
         return self.cases.create(name)
@@ -270,6 +295,10 @@ class Api:
         self.watches.mark_read(id)
         return self.watches.unread()
 
+    async def alerts_remove(self, id: int | None = None):
+        self.watches.remove_alerts(id)
+        return True
+
     async def ai_status(self):
         from . import ai
         p = await ai.get_provider(self.store)
@@ -389,6 +418,7 @@ async def serve() -> None:
     from .search.embed import default_embedder
     api = Api(notify=notify, embedder=default_embedder())
     api.store.apply_retention()
+    api.cases.empty_trash(TRASH_DAYS)
     loop = asyncio.get_running_loop()
     tasks: set[asyncio.Task] = set()
 

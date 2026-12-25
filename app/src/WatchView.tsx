@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askOk } from "./ask";
 import { activeCase, Alert, watch, Watch } from "./api";
 
 const INTERVALS: [string, number][] = [["toutes les 6 h", 6], ["chaque jour", 24], ["chaque semaine", 168], ["chaque mois", 720]];
@@ -49,9 +50,11 @@ export function WatchView({ onOpenCase }: { onOpenCase: (id: string) => void }) 
             <div>+ {a.n_new} nouvelle(s) · − {a.n_gone} absente(s)</div>
             {a.new_labels.length > 0 && <div className="muted small">Nouvelles : {a.new_labels.slice(0, 10).join(", ")}</div>}
             <button className="link" onClick={() => { watch.read(a.id); onOpenCase(a.case_id); }}>Ouvrir la carte</button>
+            <button className="link muted" onClick={() => watch.removeAlerts(a.id).then(reload)}>Supprimer</button>
           </div>
         ))}
         {alerts.some((a) => !a.read) && <button className="link" onClick={() => watch.read().then(reload)}>Tout marquer comme lu</button>}
+        {alerts.length > 1 && <button className="link danger" onClick={async () => { if (await askOk("Supprimer toutes les alertes ?", "Les surveillances et les cartes sont conservées.")) watch.removeAlerts().then(reload); }}>Tout supprimer</button>}
       </section>
 
       <section className="card">
@@ -70,7 +73,7 @@ export function WatchView({ onOpenCase }: { onOpenCase: (id: string) => void }) 
             <label className="small"><input type="checkbox" checked={w.enabled} onChange={(e) => watch.update(w.id, { enabled: e.target.checked }).then(reload)} /> active</label>
             <button disabled={w.running} onClick={() => { watch.runNow(w.id).then(reload); setTimeout(reload, 500); }}>Lancer maintenant</button>
             {w.case_id && <button className="link" onClick={() => onOpenCase(w.case_id!)}>carte</button>}
-            <button className="link danger" onClick={() => confirm("Arrêter cette surveillance ?") && watch.remove(w.id).then(reload)}>Supprimer</button>
+            <button className="link danger" onClick={async () => { if (await askOk("Arrêter cette surveillance ?", `« ${w.question} » ne sera plus suivie. Ses cartes restent dans vos dossiers.`, "Arrêter")) watch.remove(w.id).then(reload); }}>Supprimer</button>
           </div>
         ))}
       </section>

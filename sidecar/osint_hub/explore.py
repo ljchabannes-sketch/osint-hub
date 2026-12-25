@@ -65,6 +65,8 @@ async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, m
     # mémoire : une exploration proche existe-t-elle déjà ? Son contexte sert de point de comparaison.
     previous = None
     for m in engine.memory.similar(question, kind="explore"):
+        if cases.in_trash(m["case_id"]):
+            continue
         try:
             previous = {**m, "case": cases.get(m["case_id"])}
             break

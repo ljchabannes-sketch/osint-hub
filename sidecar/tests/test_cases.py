@@ -79,3 +79,52 @@ async def test_pivot_match_is_marked_suggested():
     node = node_from_item(Item(source="ted", source_id="9", title="Airbus", url="u", entity_type="organization"))
     out = await run_pivot(Store(":memory:"), registry(), node, "gleif_match")
     assert out["edges"][0]["origin"] == "suggested"
+
+
+def test_trash_restore_and_purge():
+    from osint_hub.watch import Watches
+    store = Store(":memory:")
+    cases, watches = Cases(store), Watches(store)
+    a, b, c = (cases.create(n)["id"] for n in ("A", "B", "C"))
+    w = watches.add("sujet", case_id=a)
+    store.db.execute("INSERT INTO alerts(watch_id, ts, case_id, question, n_new, n_gone, new_labels, gone_labels) "
+                     "VALUES (1, '2026', ?, 'q', 1, 0, '[]', '[]')", (a,))
+    store.db.execute("INSERT INTO memory(ts, kind, question, norm, case_id, result_uids, summary) "
+                     "VALUES ('2026', 'explore', 'q', 'q', ?, '[]', 'synthèse')", (a,))
+    cases.pin(c)
+    assert cases.list()[0]["id"] == c and cases.list()[0]["pinned"]
+    cases.trash([a, b, "inconnu"])
+    assert [x["id"] for x in cases.list()] == [c] and {x["id"] for x in cases.list(trash=True)} == {a, b}
+    assert cases.in_trash(a) and cases.empty_trash(30) == 0  # trop récent pour l'effacement automatique
+    cases.restore([b])
+    assert {x["id"] for x in cases.list()} == {b, c}
+    assert cases.empty_trash() == 1 and cases.list(trash=True) == []
+    assert watches.alerts() == [] and watches.get(w["id"])["case_id"] is None
+    assert store.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 0
+
+
+def test_old_trash_is_emptied_and_old_versions_still_write():
+    store = Store(":memory:")
+    cases = Cases(store)
+    a = cases.create("A")["id"]
+    cases.trash([a])
+    store.db.execute("UPDATE case_meta SET deleted_at='2020-01-01T00:00:00+00:00'")
+    assert cases.empty_trash(30) == 1
+    store.db.execute("INSERT INTO cases VALUES ('x','Ancienne version','2026','2026','{\"nodes\": [], \"edges\": []}')")
+    assert cases.list()[0]["name"] == "Ancienne version"
+
+
+def test_rename_duplicate_and_merge():
+    cases = Cases(Store(":memory:"))
+    n1, n2 = node_from_item(ORG), {**node_from_item(ORG), "id": "x2", "label": "Autre"}
+    e = {"id": "e", "source": n1["id"], "target": "x2", "label": "lié à"}
+    a = cases.create("A")["id"]
+    cases.save(a, [n1, n2], [e], summary="S")
+    cases.rename(a, " Neuf ")
+    d = cases.duplicate(a)
+    assert d["name"] == "Neuf (copie)" and len(d["nodes"]) == 2 and d["summary"] == "S" and d["id"] != a
+    b = cases.create("B")["id"]
+    cases.save(b, [n1], [])
+    m = cases.merge(b, [n1, n2], [e])
+    assert len(m["nodes"]) == 2 and len(m["edges"]) == 1 and m["nodes"][1]["y"] > m["nodes"][0]["y"]
+    assert len(cases.merge(b, [n1, n2], [e])["nodes"]) == 2
