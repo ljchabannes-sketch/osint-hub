@@ -65,7 +65,8 @@ def safe_reply(reply: str, urls: set[str]) -> str:
         url = m.group(0).rstrip(".,;:!?)]»\"'")
         return m.group(0) if url in urls else "[adresse non vérifiée]"
     text = "\n".join(clean(line) for line in reply.split("\n"))
-    return re.sub(r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.|mailto:)\S+", keep, text)
+    # sans \b : un terminal rend aussi cliquable une adresse collée à « _ », à un chiffre ou à une lettre accentuée
+    return re.sub(r"(?i)(?:[a-z][a-z0-9+.-]{0,20}://|www\.|mailto:)\S+", keep, text)
 
 
 def is_web(url) -> bool:

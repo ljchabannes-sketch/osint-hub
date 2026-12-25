@@ -94,3 +94,11 @@ async def test_refusal_chat_and_every_view(api, monkeypatch):
         assert app.query_one("#source-list", DataTable).row_count > 15
         await pilot.press("escape", "h", "t")
         assert app.view == "home" and app.theme == "ambre" and api.store.get_setting("tui_theme", "") == "ambre"
+
+
+def test_unverified_address_glued_to_other_characters_is_removed():
+    ok = {"https://ok.org/a"}
+    for before in ("_", "1", "é", "__", "(", "=", "x", "«"):
+        for url in ("https://mal.org/?q=s", "HTTPS://mal.org/x", "www.mal.org/x", "mailto:a@mal.org", "https://ok.org/a|https://mal.org/x"):
+            assert "mal.org" not in safe_reply(f"Voir {before}{url} fin", ok), before + url
+    assert safe_reply("_https://ok.org/a.", ok) == "_https://ok.org/a."
