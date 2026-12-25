@@ -34,7 +34,7 @@ LOGO = r"""
  ██    ██      ██ ██ ██  ██ ██    ██        ██   ██ ██    ██ ██   ██
   ██████  ███████ ██ ██   ████    ██        ██   ██  ██████  ██████"""
 CODES = {"organization": "ORG", "domain": "DOM", "contract": "MP", "event": "ACT", "sanction": "SAN", "document": "DOC",
-         "vulnerability": "CVE", "archive": "ARC", "topic": "SUJ", "person": "PERS", "note": "NOTE"}
+         "vulnerability": "CVE", "archive": "ARC", "topic": "SUJ", "person": "PERS", "account": "RES", "note": "NOTE"}
 RELIABILITY = {"official": "officiel", "community": "communautaire", "unverified": "non vérifié"}
 VIEWS = {"home": ("h", "Accueil"), "search": ("r", "Recherche"), "cases": ("d", "Dossiers"), "chat": ("a", "Assistant"),
          "domain": ("n", "Nom de domaine"), "sources": ("s", "Sources"), "log": ("j", "Journal")}

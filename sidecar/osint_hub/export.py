@@ -100,7 +100,7 @@ def parse_import(text: str) -> dict:
 
 
 COLORS = {"organization": "#4a6fb5", "domain": "#3f7d5c", "contract": "#a0773a", "event": "#7564a3", "sanction": "#b04d3c",
-          "document": "#5f7f90", "vulnerability": "#a4485a", "archive": "#786c55", "topic": "#6d7178", "person": "#3f8f95", "note": "#94843f"}
+          "document": "#5f7f90", "vulnerability": "#a4485a", "archive": "#786c55", "topic": "#6d7178", "person": "#3f8f95", "account": "#a0628f", "note": "#94843f"}
 
 
 def _svg(nodes: list[dict], edges: list[dict]) -> str:

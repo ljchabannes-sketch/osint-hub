@@ -8,7 +8,7 @@ type Partial = { stream_id: string; source: string; items: Item[]; error: string
 
 const TYPES: Record<string, string> = {
   organization: "Organisations", domain: "Domaines", contract: "Marchés publics", event: "Actualités", sanction: "Sanctions", archive: "Archives web",
-  document: "Documents", vulnerability: "Vulnérabilités", topic: "Sujets", person: "Responsables publics",
+  document: "Documents", vulnerability: "Vulnérabilités", topic: "Sujets", person: "Responsables publics", account: "Réseaux sociaux",
 };
 const REL: Record<string, string> = { official: "Officiel", community: "Communautaire", unverified: "Non vérifié" };
 const PERIODS: Record<string, number | null> = { "Toutes dates": null, "7 jours": 7, "30 jours": 30, "1 an": 365, "5 ans": 1825 };
@@ -74,7 +74,9 @@ export function SearchView({ visible, onExplore, onOpenCase }: { visible: boolea
       unlisten = await listen<Partial>("search:partial", ({ payload: p }) => {
       if (p.stream_id !== stream_id) return;
       if (p.error) partial.errors[p.source] = p.error;
-      partial.items = [...partial.items, ...p.items];
+      const words = query.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+      const fit = (i: Item) => { const t = i.title.toLowerCase(); return words.filter((w) => t.includes(w)).length * 4 + (i.entity_type === "person" ? 2 : i.entity_type === "account" ? 1 : 0); };
+      partial.items = [...partial.items, ...p.items].sort((a, b) => fit(b) - fit(a));
       setRes({ ...partial, items: partial.items, errors: { ...partial.errors } });
       });
     } catch (x) {

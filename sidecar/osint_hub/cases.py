@@ -24,7 +24,7 @@ TRASH_DAYS = 30
 
 TYPE_LABELS = {
     "organization": "Organisations", "domain": "Domaines", "contract": "Marchés publics",
-    "event": "Actualités", "sanction": "Sanctions", "document": "Documents", "topic": "Sujets", "person": "Responsables publics", "archive": "Archives web",
+    "event": "Actualités", "sanction": "Sanctions", "document": "Documents", "topic": "Sujets", "person": "Responsables publics", "account": "Réseaux sociaux", "archive": "Archives web",
     "note": "Notes", "vulnerability": "Vulnérabilités",
 }
 

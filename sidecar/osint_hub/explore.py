@@ -8,8 +8,9 @@ les plus pertinents sont explorés à leur tour, dans la limite de la profondeur
 Avec une IA, l'enquête continue ensuite en boucle : elle pose des hypothèses et choisit elle-même les recherches
 suivantes, jusqu'à ce qu'elles n'apportent plus rien ou que le budget soit atteint.
 
-Garde-fous : la question et chaque nœud passent par le garde-fou de périmètre ; aucune entité de type
-personne n'est explorée ; tout est journalisé ; budget borné (profondeur, nœuds, résultats par pivot).
+Garde-fous : la question et chaque nœud passent par le garde-fou de périmètre ; aucune
+personne n'est explorée, sauf un responsable public (ses fonctions, comptes et déclarations officielles) ; tout est journalisé ;
+budget borné (profondeur, nœuds, résultats par pivot).
 """
 from __future__ import annotations
 
@@ -26,8 +27,9 @@ from .search import Engine
 
 # pivots utilisés automatiquement (GDELT, limité à 1 requête / 5 s, reste disponible à la main)
 AUTO_PIVOTS = {"gleif_parents", "gleif_children", "gleif_match", "crt_subdomains", "ted_contracts", "sanctions",
-               "sirene_match", "boamp_contracts", "wikidata_match", "wikidata_owners", "wikidata_children", "bodacc_notices"}
-EXPANDABLE = {"organization", "domain"}
+               "sirene_match", "boamp_contracts", "wikidata_match", "wikidata_owners", "wikidata_children", "bodacc_notices",
+               "accounts", "declarations", "hatvp_match", "workplaces", "person_mandates"}
+EXPANDABLE = {"organization", "domain", "person"}  # « person » : responsables publics seulement, et leurs fonctions
 
 Progress = Callable[[dict], Awaitable[None]]
 
@@ -137,7 +139,8 @@ async def explore(engine: Engine, cases: Cases, question: str, depth: int = 2, m
             if not check_query(n["label"]).allowed:
                 continue
             for p in PIVOTS:
-                if p.id in AUTO_PIVOTS and p.applies(n) and not (p.id == "gleif_match" and level > 1):
+                if p.id in AUTO_PIVOTS and p.applies(n) and not (p.id == "gleif_match" and level > 1) \
+                        and not (p.id == "accounts" and n["type"] != "person"):
                     jobs.append((n, p))
         await emit(f"Niveau {level} : {len(jobs)} pivots sur {len(frontier)} entités…")
 

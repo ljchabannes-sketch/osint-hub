@@ -37,15 +37,15 @@ class Sirene(Connector):
             return None  # entrepreneur individuel (une personne) ou diffusion restreinte : exclu
         s = r.get("siege") or {}
         # dirigeants : uniquement nom et fonction (information professionnelle publique), jamais la naissance
-        dirs = [f"{d.get('prenoms', '').split(' ')[0].title()} {d.get('nom', '').title()} ({d.get('qualite', '')})"
-                if d.get("type_dirigeant") == "personne physique" else f"{d.get('denomination', '')} ({d.get('qualite', '')})"
-                for d in (r.get("dirigeants") or [])[:4]]
+        dirs = [f"{(d.get('prenoms') or '').split(' ')[0].title()} {(d.get('nom') or '').title()} ({d.get('qualite') or 'dirigeant'})".strip()
+                if d.get("type_dirigeant") == "personne physique" else f"{d.get('denomination') or ''} ({d.get('qualite') or 'dirigeant'})"
+                for d in (r.get("dirigeants") or [])[:4] if d.get("nom") or d.get("denomination")]
         etat = "active" if r.get("etat_administratif") == "A" else "cessée"
         return Item(
             source="sirene", source_id=r["siren"], title=r.get("nom_complet") or r["siren"],
             url=f"https://annuaire-entreprises.data.gouv.fr/entreprise/{r['siren']}", entity_type="organization",
             snippet=f"SIREN {r['siren']} · NAF {r.get('activite_principale', '')} · {NATURE.get(nj[:1], 'personne morale')}"
-                    f" · {etat} · siège {s.get('libelle_commune', '')} · {r.get('nombre_etablissements_ouverts', '?')} établ. ouverts"
+                    f" · {etat} · siège {s.get('libelle_commune') or 'non précisé'} · {r.get('nombre_etablissements_ouverts', '?')} établ. ouverts"
                     + (f" · dirigeants : {', '.join(dirs)}" if dirs else ""),
             date=r.get("date_creation"), country="FR")
 
@@ -62,7 +62,7 @@ class Sirene(Connector):
         out = []
         for x in r.json().get("results", []):
             roles = [d.get("qualite") or "" for d in x.get("dirigeants") or [] if d.get("type_dirigeant") == "personne physique"
-                     and want <= set(norm_name(f"{d.get('prenoms', '')} {d.get('nom', '')}").split())]
+                     and want <= set(norm_name(f"{d.get('prenoms') or ''} {d.get('nom') or ''}").split())]
             roles = [q for q in roles if q and not q.lower().startswith("associé")]
             if len(want) > 1 and roles and str(x.get("nature_juridique") or "")[:1] in ("4", "5", "7", "8") and (it := self.to_item(x)):
                 it.snippet = f"{name} : {', '.join(roles)} (homonymie possible) · {it.snippet}"

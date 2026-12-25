@@ -25,6 +25,7 @@ const TYPE: Record<string, { label: string; color: string; icon: string }> = {
   archive: { label: "Archive web", color: "#8a7f6a", icon: "ARC" },
   topic: { label: "Sujet", color: "#8b8f96", icon: "SUJ" },
   person: { label: "Responsable public", color: "#4fa3a8", icon: "PERS" },
+  account: { label: "Réseau social", color: "#b57aa5", icon: "RES" },
   note: { label: "Note", color: "#b7a76a", icon: "NOTE" },
 };
 const REL: Record<string, string> = { official: "officiel", community: "communautaire", unverified: "non vérifié" };

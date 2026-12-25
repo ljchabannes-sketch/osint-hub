@@ -66,7 +66,7 @@ Locale d'abord : pas de compte, pas de télémétrie, pas d'abonnement. L'index,
 
 ## Personnes et responsabilité
 
-Vous pouvez chercher un responsable public (élu, ministre, dirigeant) : mandats et fonctions (HATVP, Wikidata), puis sociétés dirigées au registre SIRENE et actualités, toujours avec la source. Les homonymes sont signalés comme « à vérifier ». Une personne sans rôle public ne donne pas de fiche.
+Vous pouvez chercher un responsable public (élu, ministre, dirigeant) : mandats et fonctions (HATVP, Wikidata), déclarations d'intérêts et de patrimoine publiées par la HATVP, page Wikipédia, comptes publics sur les réseaux sociaux quand Wikidata les relie à cette personne, puis sociétés dirigées au registre SIRENE et actualités, toujours avec la source. Les homonymes sont signalés comme « à vérifier ». Une personne sans rôle public ne donne pas de fiche, et aucun pseudo n'est cherché sur les réseaux.
 
 OSINT Hub aide les journalistes, chercheurs et enquêteurs à consulter des sources ouvertes et légales. **Vous êtes seul responsable de vos recherches**, de la vérification des résultats et du respect de la loi, notamment sur la vie privée et les données personnelles. Le logiciel est fourni sans garantie ; dans les limites permises par la loi, ses auteurs ne répondent pas de l'usage qui en est fait. Harceler, surveiller ou nuire à une personne est interdit.
 

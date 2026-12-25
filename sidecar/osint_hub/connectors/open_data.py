@@ -8,6 +8,7 @@ Tous interrogent une API publique officielle ou communautaire, sans clé. Règle
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import re
@@ -122,11 +123,38 @@ class Associations(TextConnector):
         return [i for i in map(self.to_item, r.json().get("results", [])) if i]
 
 
+# Comptes publics recensés par Wikidata : propriété → réseau et adresse du profil. On cite le lien, on ne lit pas la page.
+NETWORKS = {
+    "P2002": ("X", "https://x.com/{}"), "P2003": ("Instagram", "https://www.instagram.com/{}/"),
+    "P2013": ("Facebook", "https://www.facebook.com/{}"), "P2397": ("YouTube", "https://www.youtube.com/channel/{}"),
+    "P7085": ("TikTok", "https://www.tiktok.com/@{}"), "P12361": ("Bluesky", "https://bsky.app/profile/{}"),
+    "P11892": ("Threads", "https://www.threads.net/@{}"), "P3789": ("Telegram", "https://t.me/{}"),
+    "P4264": ("LinkedIn", "https://www.linkedin.com/company/{}"), "P6634": ("LinkedIn", "https://www.linkedin.com/in/{}"),
+    "P4033": ("Mastodon", "")}
+
+
+def accounts(e: dict, name: str, source: str) -> list[Item]:
+    """Comptes encore actifs d'une organisation ou d'une personnalité, tels que Wikidata les relie à elle."""
+    out = []
+    for prop, (net, pattern) in NETWORKS.items():
+        claims = [c for c in (e.get("claims") or {}).get(prop, [])
+                  if c.get("rank") != "deprecated" and "P582" not in (c.get("qualifiers") or {})]
+        for c in sorted(claims, key=lambda c: c.get("rank") != "preferred")[:2]:
+            h = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+            if not isinstance(h, str) or not re.fullmatch(r"[\w.%-]{1,100}" if pattern else r"[\w.-]{1,60}@[\w.-]{3,80}", h):
+                continue
+            url = pattern.format(h) if pattern else "https://{1}/@{0}".format(*h.split("@"))
+            shown = net if prop == "P2397" or (prop == "P2013" and h.isdigit()) else f"{net} : @{h}"
+            out.append(Item(source=source, source_id=f"{e['id']}:{prop}:{h}", title=f"{name} · {shown}", url=url, entity_type="account",
+                            snippet=f"Compte {net} relié à {name} par Wikidata (wikidata.org/wiki/{e['id']})", reliability="community"))
+    return out
+
+
 class Wikidata(TextConnector):
     """Base de connaissances libre. Donne LEI, SIREN et site officiel : un pont entre les autres registres."""
     meta = ConnectorMeta(
         name="wikidata", label="Wikidata", homepage="https://www.wikidata.org", license="CC0",
-        reliability="community", purpose="knowledge-base", entity_types=("organization", "topic"), rate_limit_per_sec=4)
+        reliability="community", purpose="knowledge-base", entity_types=("organization", "topic", "account"), rate_limit_per_sec=4)
     API = "https://www.wikidata.org/w/api.php"
     HUMAN = {"Q5", "Q15632617", "Q101352", "Q202444"}  # personne, personnage, nom de famille, prénom
     ORG_PROPS = {"P1278", "P1616", "P159", "P452", "P749", "P355", "P1454", "P1128", "P2139", "P6782"}
@@ -159,21 +187,47 @@ class Wikidata(TextConnector):
             snippet=_join(text("descriptions"), f"LEI {lei}" if lei else "", f"SIREN {siren}" if siren else "",
                           f"ROR {ror}" if ror else "", f"créé en {year}" if year else "", f"site {site}" if site else ""))
 
+    async def _api(self, **params) -> dict:
+        """Wikidata surchargé répond « 200 » avec une erreur dans le JSON : à ne pas confondre avec « aucun résultat »."""
+        for wait in (0.7, 1.5, None):
+            data = (await self._get(self.API, params={**params, "format": "json"})).json()
+            if "error" not in data:
+                return data
+            if wait is None:
+                raise RuntimeError(f"Wikidata est surchargé, réessayez dans un instant ({data['error'].get('code', '')})")
+            await asyncio.sleep(wait)
+        return {}
+
     async def _entities(self, ids: list[str]) -> dict[str, dict]:
         if not ids:
             return {}
-        r = await self._get(self.API, params={"action": "wbgetentities", "ids": "|".join(ids[:50]), "format": "json",
-                                              "props": "claims|labels|descriptions", "languages": "fr|en|mul"})
-        return r.json().get("entities") or {}
+        r = await self._api(action="wbgetentities", ids="|".join(ids[:50]), props="claims|labels|descriptions|sitelinks", languages="fr|en|mul",
+                            sitefilter="frwiki|enwiki")
+        return r.get("entities") or {}
 
-    async def _items(self, ids: list[str]) -> list[Item]:
+    async def _items(self, ids: list[str], query: str = "") -> list[Item]:
+        """Avec `query`, les comptes publics de l'entité qui porte exactement ce nom sont ajoutés."""
         ents = await self._entities(ids)
-        return [i for i in (self.to_item(ents[q]) for q in ids if q in ents) if i]
+        out = [i for i in (self.to_item(ents[q]) for q in ids if q in ents) if i]
+        exact = next((i for i in out if query and i.entity_type == "organization" and i.title.lower() == query.lower()), None)
+        return out + (accounts(ents[exact.source_id], exact.title, self.meta.name) if exact else [])
+
+    async def accounts_of(self, qid: str, name: str, source: str) -> list[Item]:
+        e = (await self._entities([qid])).get(qid)
+        return accounts(e, name, source) if e else []
+
+    async def workplaces(self, qid: str) -> list[Item]:
+        """Organisations où un responsable public exerce ou a exercé (employeur, conseil d'administration, organisme dirigé)."""
+        e = (await self._entities([qid])).get(qid) or {}
+        ids = [v for p in ("P108", "P3320") for v in self._values(e, p) if isinstance(v, str)]
+        for c in (e.get("claims") or {}).get("P39", []):
+            for prop in ("P2389", "P642"):
+                ids += [((q.get("datavalue") or {}).get("value") or {}).get("id") for q in (c.get("qualifiers") or {}).get(prop, [])]
+        return [i for i in await self._items([i for i in dict.fromkeys(ids) if i][:20]) if i.entity_type == "organization"]
 
     async def search_text(self, q: str, limit: int) -> list[Item]:
-        r = await self._get(self.API, params={"action": "wbsearchentities", "search": q, "language": "fr", "uselang": "fr",
-                                              "format": "json", "limit": min(limit, 10)})
-        return await self._items([x["id"] for x in r.json().get("search", [])])
+        r = await self._api(action="wbsearchentities", search=q, language="fr", uselang="fr", limit=min(limit, 10))
+        return await self._items([x["id"] for x in r.get("search", [])], q)
 
     async def get_item(self, source_id: str) -> Item | None:
         return next(iter(await self._items([source_id])), None)

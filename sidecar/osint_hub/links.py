@@ -19,7 +19,7 @@ from . import ai
 from .search.embed import cosine
 
 LEGAL = r"\b(s\.?a\.?s?|sarl|sasu|gmbh|ag|se|ltd|limited|inc|corp|plc|llc|oy|as|ab|bv|nv|spa|srl|kg|co)\b\.?"
-SKIP = {"topic", "note"}
+SKIP = {"topic", "note", "account"}
 
 
 def norm_name(s: str) -> str:

@@ -27,7 +27,7 @@ cd app && npm install && npm run tauri dev       # application de bureau
 
 - Sources ouvertes et légales uniquement : respect des CGU et du robots.txt, aucun contournement de protection, de paywall ou d'authentification.
 - **Refuser** tout connecteur, outil ou PR qui touche à : bases de fuites ou de données volées, marketplaces et forums illégaux, dumps de données personnelles, people-search, énumération de pseudos, recherche par téléphone ou e-mail.
-- Entités ciblées : organisations, domaines, infrastructures, événements, marchés, sujets. Pour une personne : uniquement des informations professionnelles publiques liées à une fonction (dirigeant, élu), avec la source citée (`connectors/people.py`). Une clause de responsabilité ne change rien à cette règle. Jamais d'adresse, de famille, d'habitudes ou de lieu de travail d'un particulier.
+- Entités ciblées : organisations, domaines, infrastructures, événements, marchés, sujets. Pour une personne : uniquement des informations professionnelles publiques liées à une fonction (dirigeant, élu), avec la source citée (`connectors/people.py`). Ses comptes publics sont donnés seulement si une source ouverte (Wikidata) les relie à elle, jamais par recherche de pseudo. Une clause de responsabilité ne change rien à cette règle. Jamais d'adresse, de famille, d'habitudes ou de lieu de travail d'un particulier.
 - La géolocalisation d'images s'arrête au niveau pays, région ou ville, et refuse les images de personnes privées, d'enfants ou de contextes domestiques.
 - Hors périmètre : l'application et l'IA le disent, expliquent pourquoi et proposent une alternative.
 - Chaque recherche est journalisée localement (quoi, quand, sources). Données minimisées, rétention configurable, export et suppression faciles.

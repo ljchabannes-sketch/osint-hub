@@ -101,7 +101,21 @@ def lexical_rerank(query: str, items: list[Item]) -> list[Item]:
     for it in items:
         title = it.title.lower()
         it.score *= 1.0 + 0.5 * sum(t in title for t in terms) / len(terms)
-    return sorted(items, key=lambda i: i.score, reverse=True)
+    return named_person_first(query, sorted(items, key=lambda i: i.score, reverse=True))
+
+
+def named_person_first(query: str, items: list[Item]) -> list[Item]:
+    """La requête est le nom d'un responsable public : sa fiche, puis ses comptes, puis ce qui cite son nom entier.
+    Les résultats qui ne partagent qu'un prénom sont écartés."""
+    from ..links import norm_name
+    want = set(norm_name(query).split())
+
+    def names(it: Item, text: str) -> bool:
+        return want <= set(norm_name(text).split())
+    if len(want) < 2 or not any(i.entity_type == "person" and names(i, i.title) for i in items):
+        return items
+    kept = [i for i in items if names(i, f"{i.title} {i.snippet}")]
+    return sorted(kept, key=lambda i: {"person": 0, "account": 1}.get(i.entity_type, 2) if names(i, i.title) else 2)
 
 
 class Engine:

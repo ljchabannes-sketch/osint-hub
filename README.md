@@ -40,7 +40,7 @@ GLEIF, SIRENE, TED, BOAMP, BODACC, Journal officiel des associations, Wikidata, 
 
 ## People and responsibility
 
-You can look up public officials (elected officials, ministers, executives): offices held (HATVP, Wikidata), then companies they run in the French register and news, always with the source. Possible namesakes are marked "to verify". Someone with no public role gets no profile.
+You can look up public officials (elected officials, ministers, executives): offices held (HATVP, Wikidata), French declarations of interests and assets published by HATVP, Wikipedia page, public social media accounts when Wikidata links them to that person, then companies they run in the French register and news, always with the source. Possible namesakes are marked "to verify". Someone with no public role gets no profile, and usernames are never searched across networks.
 
 OSINT Hub helps journalists, researchers and investigators consult open, legal sources. **You alone are responsible for your searches**, for checking results, and for complying with the law, including privacy and data protection law. The software comes with no warranty; to the extent the law allows, its authors are not liable for how it is used. Harassing, stalking or harming anyone is forbidden.
 

@@ -7,7 +7,7 @@ from typing import Literal
 
 Reliability = Literal["official", "community", "unverified"]
 EntityType = Literal["organization", "domain", "contract", "event", "document", "sanction", "topic", "archive",
-                     "vulnerability", "person"]
+                     "vulnerability", "person", "account"]
 
 
 def now_iso() -> str:
