@@ -59,14 +59,24 @@ def clean(s, limit: int = 2000) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]", "", s)[:limit]
 
 
+# Tout ce qu'un terminal peut rendre cliquable. Un nom de domaine seul (« airbus.com ») reste lisible : c'est une donnée d'enquête.
+LINK = re.compile(r"""(?ix)
+    (?: [a-z][a-z0-9+.-]{0,20}:// | mailto: | (?:www|ftp)[a-z0-9-]{0,20}\. ) \S+   # schéma, www., www2., ftp.
+  | [\w.+-]{1,64} @ (?:[\w-]{1,63}\.)+ [^\W\d_]{2} \S*                           # adresse e-mail
+  | (?:[\w-]{1,63}\.)+ [^\W\d_][\w-]{1,62} \.? (?: :\d | [/?\#]\S*\w ) \S*  # domaine suivi d'un chemin, d'un port…
+""")
+
+
 def safe_reply(reply: str, urls: set[str]) -> str:
     """Réponse de l'IA : beaucoup de terminaux rendent les adresses cliquables, on ne garde que celles des sources."""
+    bare = {u.split("://", 1)[-1] for u in urls}
+
     def keep(m: re.Match) -> str:
         url = m.group(0).rstrip(".,;:!?)]»\"'")
-        return m.group(0) if url in urls else "[adresse non vérifiée]"
+        return m.group(0) if url in urls or url in bare else "[adresse non vérifiée]"
     text = "\n".join(clean(line) for line in reply.split("\n"))
     # sans \b : un terminal rend aussi cliquable une adresse collée à « _ », à un chiffre ou à une lettre accentuée
-    return re.sub(r"(?i)(?:[a-z][a-z0-9+.-]{0,20}://|www\.|mailto:)\S+", keep, text)
+    return LINK.sub(keep, text)
 
 
 def is_web(url) -> bool:

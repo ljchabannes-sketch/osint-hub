@@ -99,6 +99,9 @@ async def test_refusal_chat_and_every_view(api, monkeypatch):
 def test_unverified_address_glued_to_other_characters_is_removed():
     ok = {"https://ok.org/a"}
     for before in ("_", "1", "é", "__", "(", "=", "x", "«"):
-        for url in ("https://mal.org/?q=s", "HTTPS://mal.org/x", "www.mal.org/x", "mailto:a@mal.org", "https://ok.org/a|https://mal.org/x"):
+        for url in ("https://mal.org/?q=s", "HTTPS://mal.org/x", "www.mal.org/x", "mailto:a@mal.org", "www2.mal.org/?q=s", "ftp.mal.org/x", "a@mal.org",
+                    "mal.org/?q=s", "mal.org?q=s", "mal.org:8080/x", "mal.org./x", "a.mal.org#s", "https://ok.org/a|https://mal.org/x"):
             assert "mal.org" not in safe_reply(f"Voir {before}{url} fin", ok), before + url
     assert safe_reply("_https://ok.org/a.", ok) == "_https://ok.org/a."
+    for text in ("airbus.com est actif, voir airbus.com.", "Airbus S.A./N.V. et/ou 45.60.99.0/24", "robots.txt ? oui", "ok.org/a", "v1.2/3 à 10:30"):
+        assert safe_reply(text, ok) == text  # le texte ordinaire et les sources vérifiées restent intacts
