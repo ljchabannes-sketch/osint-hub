@@ -1,4 +1,4 @@
-import { REPO_URL, SUPPORT_LINKS } from "./support";
+import { LIABILITY, REPO_URL, SUPPORT_LINKS } from "./support";
 
 export function SupportView() {
   return (
@@ -36,6 +36,11 @@ export function SupportView() {
           <li>Enrichir le catalogue d'outils OSINT.</li>
           <li>Parler du projet autour de vous.</li>
         </ul>
+      </section>
+
+      <section className="card">
+        <h3>Usage et responsabilité</h3>
+        <p>{LIABILITY}</p>
       </section>
     </div>
   );

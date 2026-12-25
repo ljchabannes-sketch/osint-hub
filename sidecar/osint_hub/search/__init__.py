@@ -122,6 +122,20 @@ class Engine:
             self.store.upsert(items, self.embedder.embed([f"{i.title} {i.snippet}" for i in items]))
         self.store.set_setting("embedder", self.embedder.name)
 
+    async def adopt(self, embedder) -> None:
+        """Passe à un autre modèle en cours de route : l'index et les questions mémorisées sont recalculés."""
+        texts = {i.uid: f"{i.title} {i.snippet}" for i, _ in self.store.vectors()}
+        ready = dict(zip(texts, await asyncio.to_thread(embedder.embed, list(texts.values())))) if texts else {}
+        items = [i for i, _ in self.store.vectors()]  # relu : des résultats ont pu arriver pendant le calcul
+        late = [i for i in items if i.uid not in ready]
+        if late:
+            ready |= dict(zip([i.uid for i in late], embedder.embed([f"{i.title} {i.snippet}" for i in late])))
+        self.embedder = self.memory.embedder = embedder
+        if items:
+            self.store.upsert(items, [ready[i.uid] for i in items])
+        self.memory.reindex()
+        self.store.set_setting("embedder", embedder.name)
+
     async def _live(self, name: str, conn: Connector, query: str, limit: int,
                     max_wait: float = LIVE_TIMEOUT) -> tuple[str, list[Item] | Exception]:
         try:

@@ -52,6 +52,7 @@ jobs:
           APT_KEY_ID=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10; exit}')
           export APT_KEY_ID
           scripts/build-apt-repo.sh debs site
+          cp -r web/. site/  # page d'accueil
           rm -rf "$GNUPGHOME"
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }

@@ -108,3 +108,23 @@ async def test_openrouter_rate_limit_is_retried_once_then_explained():
     route.side_effect = [httpx.Response(429, headers={"retry-after": "3600"})]
     with pytest.raises(RuntimeError, match="modèles gratuits"):
         await ai.OpenRouterProvider("k", "a/x:free").complete("s", "p")
+
+
+async def test_model_arriving_later_replaces_every_vector():
+    """Premier lancement : on cherche avant que le modèle soit téléchargé, puis il prend la suite."""
+    from osint_hub.models import Item
+    from osint_hub.search import Engine
+    from osint_hub.store import Store
+
+    class Late:
+        name = "tardif"
+
+        def embed(self, texts):
+            return [[1.0] + [0.0] * 383 for _ in texts]
+    store = Store(":memory:")
+    engine = Engine(store, {})
+    store.upsert([Item(source="s", source_id="1", title="Alpha", url="u", entity_type="topic")], engine.embedder.embed(["Alpha"]))
+    engine.memory.record("search", "alpha", [])
+    await engine.adopt(Late())
+    assert store.vectors()[0][1][0] == 1.0 and store.get_setting("embedder", "") == "tardif"
+    assert engine.memory.similar("autre chose")[0]["similarity"] == 1.0  # la question mémorisée a suivi

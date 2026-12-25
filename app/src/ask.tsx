@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 /** Fenêtres de question de l'application : celles du navigateur (prompt, confirm) manquent dans certaines versions du système. */
 type Req = {
-  title: string; text?: string; value?: string; ok?: string; danger?: boolean; secret?: boolean;
+  title: string; text?: string; value?: string; ok?: string; danger?: boolean; only?: boolean; secret?: boolean;
   choices?: [string, string][]; done: (v: string | null) => void;
 };
 let show: (r: Req) => void = (r) => r.done(null);
@@ -11,6 +11,8 @@ const ask = (r: Omit<Req, "done">) => new Promise<string | null>((done) => show(
 /** Texte saisi, ou null si l'on annule. */
 export const askText = (title: string, value = "", o: { text?: string; ok?: string; secret?: boolean } = {}) => ask({ title, value, ...o });
 export const askOk = async (title: string, text?: string, ok = "Supprimer") => (await ask({ title, text, ok, danger: true })) !== null;
+/** Information à lire, avec un seul bouton. */
+export const tell = (title: string, text: string, ok = "J'ai compris") => ask({ title, text, ok, only: true });
 export const askPick = (title: string, choices: [string, string][]) => ask({ title, choices });
 
 export function Asker() {
@@ -37,7 +39,7 @@ export function Asker() {
         {req.value !== undefined && <input aria-labelledby="ask-title" type={req.secret ? "password" : "text"} autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} />}
         {req.choices && <div className="ask-list">{req.choices.map(([id, label]) => <button type="button" key={id} onClick={() => end(id)}>{label}</button>)}</div>}
         <div className="ask-row">
-          <button type="button" onClick={() => end(null)}>Annuler</button>
+          {!req.only && <button type="button" onClick={() => end(null)}>Annuler</button>}
           {!req.choices && <button className={req.danger ? "danger" : "primary"} disabled={req.value !== undefined && !value.trim()}>{req.ok ?? "Valider"}</button>}
         </div>
       </form>

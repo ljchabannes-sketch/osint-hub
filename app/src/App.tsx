@@ -8,12 +8,13 @@ import { GlobeView } from "./GlobeView";
 import { ChatPanel } from "./ChatPanel";
 import { listen } from "@tauri-apps/api/event";
 import { SearchView } from "./Search";
-import { Asker, askOk, askText } from "./ask";
+import { Asker, askOk, askText, tell } from "./ask";
+import { LIABILITY } from "./support";
 import { BoardView, ExploreRequest } from "./Board";
 
 type View = "search" | "board" | "watch" | "globe" | "tools" | "sources" | "ai" | "audit" | "support";
 
-const LABELS: Record<View, string> = { search: "Recherche", board: "Carte d'enquête", watch: "Veille", globe: "Globe", tools: "Outils", sources: "Sources", ai: "IA et clés", audit: "Journal", support: "Soutenir" };
+const LABELS: Record<View, string> = { search: "Recherche", board: "Carte d'enquête", watch: "Veille", globe: "Globe", tools: "Outils", sources: "Sources", ai: "IA et clés", audit: "Journal", support: "Soutien et responsabilité" };
 const NAV: [string, View[]][] = [["Enquête", ["search", "board", "globe", "watch"]], ["Ressources", ["tools", "sources"]], ["Réglages", ["ai", "audit"]]];
 
 export function App() {
@@ -32,6 +33,11 @@ export function App() {
     const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setView("search"); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {  // une seule fois, au premier lancement
+    if (localStorage.getItem("liability") === "1") return;
+    const t = setTimeout(() => tell("Usage et responsabilité", LIABILITY).then((v) => { if (v !== null) localStorage.setItem("liability", "1"); }), 300);
+    return () => clearTimeout(t);
   }, []);
   const [focus, setFocus] = useState<{ id: string } | null>(null);
   const showNode = (id: string) => { setFocus({ id }); setView("board"); };
@@ -59,7 +65,7 @@ export function App() {
         ))}
         <span className="spacer" />
         <button className={`navassist ${chatOpen ? "active" : ""}`} onClick={() => setChatOpen(!chatOpen)}>Assistant {working.chat ? "· travaille…" : chatOpen ? "·  ouvert" : ""}</button>
-        <button className={`navfoot ${view === "support" ? "active" : ""}`} onClick={() => setView("support")}>Soutenir le projet</button>
+        <button className={`navfoot ${view === "support" ? "active" : ""}`} onClick={() => setView("support")}>Soutien et responsabilité</button>
       </nav>
       <main className={view === "board" || view === "globe" ? "full" : ""}>
         <div style={{ display: view === "search" ? undefined : "none" }}><SearchView visible={view === "search"} onExplore={explore} onOpenCase={openCase} /></div>

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OSINT Hub: local-first open-source investigations</title>
+<meta name="description" content="Free desktop and terminal app that searches 25 open data sources at once and maps the links between them. No account, no telemetry.">
+<meta property="og:title" content="OSINT Hub">
+<meta property="og:description" content="Search 25 open data sources at once and map the links. Free, local-first, no account.">
+<meta property="og:image" content="https://ljchabannes-sketch.github.io/osint-hub/map.png">
+<link rel="icon" href="icon.png">
+<style>
+body{margin:0;background:#0f1013;color:#dcdcd8;font:17px/1.6 system-ui,sans-serif}
+main{max-width:940px;margin:auto;padding:56px 20px}
+h1{font-size:2.4rem;line-height:1.15;margin:0 0 12px;color:#fff}h2{margin:56px 0 8px;color:#fff}
+p{max-width:65ch}a{color:#9db8f2}img{width:100%;height:auto;border:1px solid #2b2d33;border-radius:6px;margin:16px 0}
+.get{display:inline-block;background:#e8e6df;color:#111;padding:12px 20px;border-radius:5px;text-decoration:none;font-weight:600;margin:12px 16px 12px 0}
+pre{background:#17181c;border:1px solid #2b2d33;border-radius:6px;padding:14px;overflow-x:auto;font-size:14px}
+</style>
+<main>
+<h1>OSINT Hub</h1>
+<p>Search 25 open data sources at once, then map how companies, domains, public contracts and events connect. Free, runs on your computer, no account and no telemetry. The interface is in French.</p>
+<a class="get" href="https://github.com/ljchabannes-sketch/osint-hub/releases/latest">Download for Linux, Windows or macOS</a>
+<a href="https://github.com/ljchabannes-sketch/osint-hub">Source code on GitHub</a>
+<img src="map.png" alt="Investigation map linking Airbus companies, legal notices and public contracts">
+<h2>Also in your terminal</h2>
+<p>The same app in text mode, driven by single letters.</p>
+<pre>osint-hub tui</pre>
+<img src="terminal.png" alt="Terminal interface home screen">
+<h2>Install with apt</h2>
+<p>Debian and Ubuntu, amd64, with automatic updates.</p>
+<pre>sudo install -d /etc/apt/keyrings
+curl -fsSL https://ljchabannes-sketch.github.io/osint-hub/osint-hub.gpg | sudo tee /etc/apt/keyrings/osint-hub.gpg &gt; /dev/null
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/osint-hub.gpg] https://ljchabannes-sketch.github.io/osint-hub stable main" | sudo tee /etc/apt/sources.list.d/osint-hub.list
+sudo apt update &amp;&amp; sudo apt install osint-hub</pre>
+<h2>What it refuses</h2>
+<p>OSINT Hub is not for building files on private individuals. Private-life queries, e-mail, phone or username lookups and leaked data are refused. Public officials can be looked up through the offices they hold. You are responsible for how you use the app.</p>
+</main>
+</html>

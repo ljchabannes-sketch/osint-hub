@@ -53,6 +53,22 @@ class Sirene(Connector):
         r = await self._get(self.URL, params={"q": query, "per_page": min(limit, 25)})
         return [i for i in (self.to_item(x) for x in r.json().get("results", [])) if i]
 
+    async def led_by(self, name: str, limit: int = 15) -> list[Item]:
+        """Sociétés commerciales et organismes publics dont un dirigeant porte ce nom. Écartés : entreprises individuelles,
+        indivisions, sociétés civiles (patrimoine familial) et simples associés."""
+        from ..links import norm_name
+        want = set(norm_name(name).split())
+        r = await self._get(self.URL, params={"q": name, "per_page": 25})
+        out = []
+        for x in r.json().get("results", []):
+            roles = [d.get("qualite") or "" for d in x.get("dirigeants") or [] if d.get("type_dirigeant") == "personne physique"
+                     and want <= set(norm_name(f"{d.get('prenoms', '')} {d.get('nom', '')}").split())]
+            roles = [q for q in roles if q and not q.lower().startswith("associé")]
+            if len(want) > 1 and roles and str(x.get("nature_juridique") or "")[:1] in ("4", "5", "7", "8") and (it := self.to_item(x)):
+                it.snippet = f"{name} : {', '.join(roles)} (homonymie possible) · {it.snippet}"
+                out.append(it)
+        return out[:limit]
+
     async def get_item(self, source_id: str) -> Item | None:
         r = await self._get(self.URL, params={"q": source_id, "per_page": 1})
         res = r.json().get("results") or []

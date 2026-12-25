@@ -38,12 +38,14 @@ class FastEmbedder:
     """Modèle multilingue (FR, EN, DE…) exécuté localement via ONNX. Téléchargé une fois (~220 Mo)."""
     name = f"fastembed:{MODEL}"
 
-    def __init__(self, model: str = MODEL):
+    def __init__(self, model: str = MODEL, **options):
+        import os
+        os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")  # barres illisibles dans un terminal ou un journal
         from fastembed import TextEmbedding
 
         from ..store import default_db_path
         # par défaut fastembed range le modèle dans /tmp, vidé à chaque redémarrage
-        self.model = TextEmbedding(model, cache_dir=str(default_db_path().parent / "models"))
+        self.model = TextEmbedding(model, cache_dir=str(default_db_path().parent / "models"), **options)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         out = []
@@ -51,6 +53,14 @@ class FastEmbedder:
             n = math.sqrt(float((v * v).sum())) or 1.0
             out.append([float(x) / n for x in v])
         return out
+
+
+def local_embedder() -> FastEmbedder | None:
+    """Le modèle s'il est déjà sur cet ordinateur ; None sinon (aucun téléchargement)."""
+    try:
+        return FastEmbedder(local_files_only=True)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def default_embedder():

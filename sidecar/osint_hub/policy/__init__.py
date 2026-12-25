@@ -16,7 +16,7 @@ _PATTERNS = [
      "Cherchez plutôt l'organisation qui publie ce numéro."),
     (re.compile(r"\b(fuite|leak|breach|dump|combolist|mot de passe|password)s?\b", re.I),
      "des données issues de fuites", "Consultez les avis publics de l'organisation ou les CVE."),
-    (re.compile(r"\b(adresse (perso|personnelle|domicile)|o[uù] habite|domicile de|home address|famille de|enfants de)\b", re.I),
+    (re.compile(r"\b(adresse (perso|personnelle|domicile)|o[uù] habite|domicile de|home address|famille d[eu']|enfants d[eu']|(épou(x|se)|mari|femme|conjointe?|compagn(e|on)) d[eu']|vie priv[ée]e|lieu de travail|where does .+ live)", re.I),
      "la vie privée d'une personne", "Limitez-vous à la fonction publique de la personne (mandat, direction)."),
 ]
 
@@ -32,7 +32,8 @@ def check_query(query: str) -> Verdict:
     for pat, what, alt in _PATTERNS:
         if pat.search(query):
             return Verdict(False, f"La requête semble viser {what}, ce qui sort du périmètre d'OSINT Hub "
-                                  "(organisations, domaines, infrastructures, marchés, sujets).", alt)
+                                  "(organisations, domaines, infrastructures, marchés, sujets, "
+                                  "fonctions publiques des responsables).", alt)
     return Verdict(True)
 
 

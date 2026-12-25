@@ -403,6 +403,25 @@ async def handle(api: Api, line: str) -> dict:
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e)}}
 
 
+async def load_model(api: Api) -> None:
+    """Premier lancement : tout marche déjà par mots-clés pendant que le modèle de recherche se télécharge (~220 Mo)."""
+    import threading
+    from .search.embed import default_embedder
+    loop, done = asyncio.get_running_loop(), asyncio.Event()
+    got = []
+
+    def fetch() -> None:
+        got.append(default_embedder())
+        try:
+            loop.call_soon_threadsafe(done.set)
+        except RuntimeError:  # l'application s'est fermée entre-temps
+            pass
+    threading.Thread(target=fetch, daemon=True).start()  # ne retient pas la fermeture de l'application
+    await done.wait()
+    if got[0].name != api.engine.embedder.name:
+        await api.engine.adopt(got[0])
+
+
 async def serve() -> None:
     """Requêtes traitées en parallèle : une recherche lente ne bloque pas la page Sources ou le journal."""
     write_lock = asyncio.Lock()
@@ -415,8 +434,9 @@ async def serve() -> None:
     async def notify(method: str, params: dict) -> None:
         await send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    from .search.embed import default_embedder
-    api = Api(notify=notify, embedder=default_embedder())
+    from .search.embed import local_embedder
+    model = local_embedder()
+    api = Api(notify=notify, embedder=model)
     api.store.apply_retention()
     api.cases.empty_trash(TRASH_DAYS)
     loop = asyncio.get_running_loop()
@@ -426,7 +446,7 @@ async def serve() -> None:
         await notify("watch.alert", alert)
     # la surveillance tourne tant que l'application est ouverte
     scheduler = asyncio.create_task(api.watches.scheduler(api._explore_quiet, on_alert))
-    tasks.add(scheduler)
+    background = [scheduler] if model else [scheduler, asyncio.create_task(load_model(api))]
 
     async def one(line: str) -> None:
         await send(await handle(api, line))
@@ -439,8 +459,8 @@ async def serve() -> None:
             t = asyncio.create_task(one(line))
             tasks.add(t)
             t.add_done_callback(tasks.discard)
-    scheduler.cancel()
-    tasks.discard(scheduler)
+    for t in background:
+        t.cancel()
     if tasks:
         await asyncio.gather(*tasks)
 

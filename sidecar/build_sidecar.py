@@ -26,6 +26,7 @@ def main() -> None:
         "--add-data", f"{ROOT.parent / 'catalog'}{sep}catalog",
         "--collect-all", "fastembed", "--collect-all", "onnxruntime", "--collect-all", "tokenizers",
         "--collect-submodules", "keyring.backends", "--collect-all", "certifi",
+        "--collect-all", "textual", "--collect-submodules", "rich",  # interface terminal
         str(ROOT / "pyinstaller_entry.py"),
     ], check=True)
     ext = ".exe" if sys.platform == "win32" else ""

@@ -30,6 +30,13 @@ class Memory:
         self.db = store.db
         self.embedder = embedder
 
+    def reindex(self) -> None:
+        rows = self.db.execute("SELECT id, question FROM memory").fetchall()
+        if rows:
+            vecs = self.embedder.embed([r["question"] for r in rows])
+            self.db.executemany("UPDATE memory SET embedding=? WHERE id=?", [(pack(v), r["id"]) for v, r in zip(vecs, rows)])
+            self.db.commit()
+
     def record(self, kind: str, question: str, result_uids: list[str], case_id: str | None = None,
                summary: str | None = None) -> None:
         emb = pack(self.embedder.embed([question])[0])

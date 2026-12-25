@@ -77,8 +77,11 @@ PIVOTS: list[Pivot] = [
           _is("organization"), lambda c, n: c.search_live(n["label"].split(" (")[0], limit=10)),
     Pivot("cves", "Vulnérabilités publiées (NVD)", "nvd", "peut-être concerné par",
           _is("organization"), lambda c, n: c.search_live(n["label"].split(" (")[0], limit=10), origin="suggested"),
+    Pivot("person_mandates", "Sociétés dirigées (SIRENE, homonymes possibles)", "sirene", "dirige peut-être",
+          lambda n: n.get("type") == "person" and n.get("source") in ("hatvp", "publicfigures"),
+          lambda c, n: c.led_by(n["label"]), origin="suggested"),
     Pivot("gdelt_news", "Actualités (GDELT)", "gdelt", "cité dans",
-          _is("organization", "domain", "topic", "contract"), lambda c, n: c.search_live(f'"{n["label"]}"', limit=15)),
+          _is("organization", "domain", "topic", "contract", "person"), lambda c, n: c.search_live(f'"{n["label"]}"', limit=15)),
 ]
 
 

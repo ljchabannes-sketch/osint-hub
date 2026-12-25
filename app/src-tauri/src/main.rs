@@ -30,10 +30,10 @@ struct AppState {
 ///
 /// Une tâche lit stdout en continu : les réponses (avec `id`) sont rendues à l'appel qui attend,
 /// les notifications (sans `id`, ex. `search.partial`) sont relayées au front comme événements Tauri.
-fn spawn_sidecar(app: AppHandle) -> Result<Sidecar, String> {
+fn sidecar_command() -> Result<(String, Vec<String>), String> {
     // Priorité : variable OSINT_HUB_SIDECAR, sinon en développement `uv run`, sinon l'exécutable
     // autonome installé à côté de l'application (externalBin de Tauri).
-    let (prog, args): (String, Vec<String>) = match std::env::var("OSINT_HUB_SIDECAR") {
+    Ok(match std::env::var("OSINT_HUB_SIDECAR") {
         Ok(c) => {
             let mut p = c.split_whitespace().map(String::from);
             (p.next().ok_or("commande sidecar vide")?, p.collect())
@@ -48,7 +48,11 @@ fn spawn_sidecar(app: AppHandle) -> Result<Sidecar, String> {
             let bin = dir.parent().ok_or("dossier de l'application introuvable")?.join(name);
             (bin.to_string_lossy().into_owned(), vec!["serve".into()])
         }
-    };
+    })
+}
+
+fn spawn_sidecar(app: AppHandle) -> Result<Sidecar, String> {
+    let (prog, args) = sidecar_command()?;
     let cmdline = format!("{prog} {}", args.join(" "));
     let mut command = Command::new(&prog);
     #[cfg(windows)]
@@ -141,7 +145,28 @@ fn avoid_blank_areas() {
     }
 }
 
+/// `osint-hub tui`, `osint-hub search …` : le moteur prend la main dans le terminal, sans ouvrir de fenêtre.
+#[cfg(unix)]
+fn terminal_command() {
+    use std::os::unix::process::CommandExt;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let known = ["tui", "search", "sources", "audit", "help", "--help", "-h", "--version"];
+    let Some(first) = args.first().and_then(|a| a.to_str()).filter(|a| known.contains(a)) else { return };
+    let args = if first == "help" { vec!["--help".into()] } else { args };
+    let error = match sidecar_command() {
+        Ok((prog, mut base)) => {
+            base.pop(); // « serve »
+            std::process::Command::new(prog).args(base).args(args).exec().to_string() // ne revient qu'en cas d'échec
+        }
+        Err(e) => e,
+    };
+    eprintln!("impossible de lancer le moteur : {error}");
+    std::process::exit(1);
+}
+
 fn main() {
+    #[cfg(unix)]
+    terminal_command();
     #[cfg(target_os = "linux")]
     avoid_blank_areas(); // avant tout autre fil d'exécution et avant la création de la fenêtre
     tauri::Builder::default()
